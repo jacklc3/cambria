@@ -74,7 +74,7 @@ executable cambria-wasm
 test-suite cambria-test
   import:           interpreter, tooling
   type:             exitcode-stdio-1.0
-  main-is:          Main.hs
+  main-is:          Spec.hs
   hs-source-dirs:   test, src
 
   build-depends:
