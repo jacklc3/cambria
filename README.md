@@ -174,3 +174,11 @@ chosen files:
 ```bash
 cabal test cambria-diff --test-show-details=direct --test-options="examples/jumps_sum.cba"
 ```
+
+`cambria-chez` compiles a program to Scheme and runs it with Chez, or writes
+the Scheme to a file with `--emit out.ss`. Compiled code does not support
+`!gc` yet, so `cambria-diff` skips the programs that call it.
+
+```bash
+cabal run cambria-chez -- examples/jumps_sum.cba
+```
