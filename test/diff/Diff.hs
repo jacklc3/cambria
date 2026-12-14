@@ -158,10 +158,10 @@ schemeValue = \case
   VWeak m              -> foldr (\(k, v) w -> "(cb-weak-insert " ++ schemeValue (VName k) ++ " " ++ schemeValue v ++ " " ++ w ++ ")")
                             "cb-empty-weak" (Map.toList m)
   VList vs             -> "(make-cb-list (list " ++ unwords (map schemeValue vs) ++ "))"
-  VPrim _              -> "(make-cb-prim (lambda (x) x))"
+  VPrim _              -> "(cb-unary (lambda (x) x))"
   VClosure {}          -> "(lambda (x) x)"
   VRecClosure {}       -> "(lambda (x) x)"
-  VCont _              -> "(make-cb-cont #f '() #f)"
+  VCont _              -> "(lambda (x) x)"
   VHandlerClosure h _  -> "(make-cb-handler " ++ schemeString (show h) ++ " #f '() #f)"
 
 schemeDouble :: Double -> String
@@ -177,7 +177,7 @@ schemeString s = "(list->string (map integer->char '(" ++ unwords (map (show . o
 schemeResult :: Result -> String
 schemeResult = \case
   Pure v        -> "(make-cb-pure " ++ schemeValue v ++ ")"
-  Impure op v _ -> "(make-cb-impure " ++ schemeString op ++ " " ++ schemeValue v ++ " (lambda (x) x))"
+  Impure op v _ -> "(make-cb-impure " ++ schemeString op ++ " " ++ schemeValue v ++ ")"
 
 renderSamples :: [Double] -> IO ([Value], [Result])
 renderSamples draws = do

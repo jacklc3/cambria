@@ -1,0 +1,6 @@
+-- A pure function handles its own operations internally, and is called from pure and effectful code.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 62
+let f x = with handler { return y -> return (y + 1), e _ k -> k (k 10) } handle (!e () + x) in
+let rec sum n = if n <= 0 then return 0 else f n + sum (n - 1) in
+with handler { return x -> return x, g _ k -> k (sum 3) } handle (!g () + f 1)

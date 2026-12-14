@@ -1,4 +1,5 @@
-;; Ints, doubles, booleans and strings are native Scheme values; closures are procedures (x k mk).
+;; Ints, doubles, booleans and strings are native Scheme values. Functions, primitives and
+;; resumptions are procedures with a direct entry (x), used where the call is pure, and a CPS entry (x k mk).
 (define-record-type cb-unit-rec)
 (define cb-unit (make-cb-unit-rec))
 (define-record-type cb-pair (fields fst snd))
@@ -8,15 +9,11 @@
 (define-record-type cb-map (fields root count ghosts))
 (define-record-type cb-weak (fields root count))
 (define-record-type cb-name (fields id))
-(define-record-type cb-prim (fields proc))
-;; A captured continuation: the pure continuation, the frames inside the handler (outermost first), and the handler.
-(define-record-type cb-cont (fields k frames handler))
-;; text is the handler's Show output, which the interpreter prints; ops is an alist from operation symbol to clause.
+;; text is the handler's Show output, which the interpreter prints; ops holds #(index kind clause) per operation.
 (define-record-type cb-handler (fields text ret ops fin))
-(define-record-type cb-frame (fields handler k))
 
 (define-record-type cb-pure (fields value))
-(define-record-type cb-impure (fields op value k))
+(define-record-type cb-impure (fields op value))
 
 ;; Numbered from 1 in creation order, as Data.Unique's hashUnique is in a fresh process.
 (define cb-name-counter 0)
@@ -53,10 +50,8 @@
     [(cb-weak? v)
      (string-append "<weak:" (number->string (cb-weak-count v)) ">")]
     [(cb-list? v) (string-append "[" (cb-join ", " (map cb-show (cb-list-items v))) "]")]
-    [(cb-prim? v) "<primitive>"]
     [(cb-handler? v) (cb-handler-text v)]
-    [(cb-cont? v) "<closure>"]  ; the interpreter shows VCont as <closure>
-    [(procedure? v) "<closure>"]
+    [(procedure? v) (if (eq-hashtable-contains? cb-primitive-procs v) "<primitive>" "<closure>")]
     [else (error 'cb-show "not a Cambria runtime value" v)]))
 
 (define (cb-show-result r)
@@ -214,11 +209,15 @@
      (and (cb-list? b) (cb-equal-lists? cb-equal? (cb-list-items a) (cb-list-items b)))]
     [else #f]))
 
-(define (cb-binary f)
-  (make-cb-prim (lambda (p) (f (cb-pair-fst p) (cb-pair-snd p)))))
+(define cb-primitive-procs (make-weak-eq-hashtable))
 
 (define (cb-unary f)
-  (make-cb-prim f))
+  (let ([p (case-lambda [(x) (f x)] [(x k mk) (k (f x) mk)])])
+    (eq-hashtable-set! cb-primitive-procs p #t)
+    p))
+
+(define (cb-binary f)
+  (cb-unary (lambda (p) (f (cb-pair-fst p) (cb-pair-snd p)))))
 
 ;; A persistent hash array mapped trie. A node's bitmap marks which of the 32 slots for the next 5
 ;; hash bits are used, and its vector holds them in slot order, each an entry or a subnode. Every
@@ -519,51 +518,163 @@
    (cons 'bernoulli (lambda (p) (cb-bernoulli p)))
    (cons 'uniform (lambda (_) (cb-uniform)))))
 
-;; Runs the return clause of the innermost handler, in the pure continuation outside it.
-(define (cb-return v mk)
-  (let ([fr (car mk)])
-    ((cb-handler-ret (cb-frame-handler fr)) v (cb-frame-k fr) (cdr mk))))
+;; mk lists the elements of the continuation outside the nearest handler, innermost first, down to
+;; the top level. Each element holds the evidence in effect directly above it: a vector from an
+;; operation's index to the procedure (v k mk) that performs it there, so an operation is one lookup.
+(define-record-type cb-elem (fields ev))
+;; A handler's frame. marker names the installation and is kept when the frame is reinstated; k is the
+;; continuation outside the handler and below the evidence outside it.
+(define-record-type cb-frame (parent cb-elem) (fields marker handler k below))
+;; The operation suspended by an in-place clause, which k resumes. Its evidence is the evidence
+;; outside the clause's handler owner, so the clause sees only the handlers outside its own.
+(define-record-type cb-under (parent cb-elem) (fields k owner))
+;; The elements of the list start up to the cell stop, standing as one element; bottom is the
+;; evidence directly below them.
+(define-record-type cb-slice (parent cb-elem) (fields start stop bottom))
+
+(define (cb-id v mk) v)
+
+;; The continuation and evidence for running effectful code from a pure call: no operation reaches them.
+(define cb-pure-mk #f)
+
+;; general clauses capture the continuation; pure and in-place ones are tail-resumptive and run at the
+;; operation, the in-place one under an element that makes a capture inside it include the operation.
+(define (cb-entry kind clause marker below i)
+  (case kind
+    [(general) (lambda (v k mk) (cb-yield marker i clause v k mk))]
+    [(pure) (lambda (v k mk) (k (clause v) mk))]
+    [else (lambda (v k mk) (clause v cb-return (cons (make-cb-under below k marker) mk)))]))
+
+(define (cb-make-frame h marker k mk)
+  (let* ([below (cb-elem-ev (car mk))]
+         [ev (vector-copy below)])
+    (for-each
+     (lambda (c)
+       (let ([i (vector-ref c 0)])
+         (vector-set! ev i (cb-entry (vector-ref c 1) (vector-ref c 2) marker below i))))
+     (cb-handler-ops h))
+    (make-cb-frame ev marker h k below)))
 
 ;; finally runs outside its handler, so a continuation captured by the handler's clauses never includes it.
 (define (cb-install h k mk)
   (let ([fin (cb-handler-fin h)])
-    (cons (make-cb-frame h (if fin (lambda (x mk) (fin x k mk)) k)) mk)))
+    (cons (cb-make-frame h (cons #f #f) (if fin (lambda (x mk) (fin x k mk)) k) mk) mk)))
 
-;; Reinstates the captured frames on top of the current ones, the handler's frame taking the current pure continuation.
-(define (cb-resume c v k mk)
-  (let loop ([frames (cb-cont-frames c)] [mk (cons (make-cb-frame (cb-cont-handler c) k) mk)])
-    (if (null? frames)
-        ((cb-cont-k c) v mk)
-        (loop (cdr frames) (cons (car frames) mk)))))
+(define (cb-unslice mk)
+  (let* ([s (car mk)]
+         [start (cb-slice-start s)]
+         [next (cdr start)])
+    (cons (car start)
+          (if (eq? next (cb-slice-stop s))
+              (cdr mk)
+              (cons (make-cb-slice (cb-elem-ev (car next)) next (cb-slice-stop s) (cb-slice-bottom s))
+                    (cdr mk))))))
 
-(define (cb-apply f v k mk)
+;; Ends the computation under the innermost element: a handler's return clause, or the resumption of an in-place operation.
+(define (cb-return v mk)
+  (let ([e (car mk)])
+    (cond
+      [(cb-frame? e) ((cb-handler-ret (cb-frame-handler e)) v (cb-frame-k e) (cdr mk))]
+      [(cb-under? e) ((cb-under-k e) v (cdr mk))]
+      [else (cb-return v (cb-unslice mk))])))
+
+;; inner lists the elements walked, outermost first; they become one slice ending at frame.
+(define (cb-pack inner frame)
   (cond
-    [(procedure? f) (f v k mk)]
-    [(cb-prim? f) (k ((cb-prim-proc f) v) mk)]
-    [(cb-cont? f) (cb-resume f v k mk)]
-    [else (cb-error "Non-function in application: " (cb-show f))]))
+    [(null? inner) #f]
+    [(null? (cdr inner)) (car inner)]
+    [else
+     (let* ([stop (list frame)]
+            [start (fold-left (lambda (cells e) (cons e cells)) stop inner)])
+       (make-cb-slice (cb-elem-ev (car start)) start stop (cb-elem-ev frame)))]))
 
-;; The interpreter's dispatch: the nearest handler with a clause for op, then the top-level table, else Impure.
-(define (cb-perform op v k mk)
-  (let loop ([fs mk] [inner '()])
-    (if (null? fs)
-        (let ([top (assq op cb-top-level-ops)])
-          (if top
-              (k ((cdr top) v) mk)
-              (make-cb-impure (symbol->string op) v k)))
-        (let* ([h (cb-frame-handler (car fs))]
-               [clause (assq op (cb-handler-ops h))])
-          (if clause
-              ((cdr clause) v (make-cb-cont k inner h) (cb-frame-k (car fs)) (cdr fs))
-              (loop (cdr fs) (cons (car fs) inner)))))))
+;; Captures the continuation up to the frame marked marker. Op i's evidence passes unchanged through a
+;; slice that holds no handler for it, so the walk steps over such a slice whole.
+(define (cb-yield marker i clause v k mk)
+  (let walk ([mk mk] [inner '()])
+    (let ([e (car mk)])
+      (cond
+        [(and (cb-frame? e) (eq? (cb-frame-marker e) marker))
+         (clause v (cb-resumption k (cb-pack inner e) e) (cb-frame-k e) (cdr mk))]
+        [(and (cb-slice? e)
+              (not (eq? (vector-ref (cb-elem-ev e) i) (vector-ref (cb-slice-bottom e) i))))
+         (walk (cb-unslice mk) inner)]
+        [else (walk (cdr mk) (cons e inner))]))))
+
+(define (cb-resumption k inner frame)
+  (letrec ([self (case-lambda
+                   [(v k2 mk2) (k v (cb-reinstate inner frame k2 mk2))]
+                   [(v) (self v cb-id cb-pure-mk)])])
+    self))
+
+;; Under the evidence the handler was captured under, the usual case, every captured element is
+;; reused. Anywhere else the handlers outside differ, so each frame's evidence is rebuilt.
+(define (cb-reinstate inner frame k2 mk2)
+  (let ([below (cb-elem-ev (car mk2))]
+        [h (cb-frame-handler frame)]
+        [marker (cb-frame-marker frame)])
+    (if (eq? below (cb-frame-below frame))
+        (let ([mk (cons (make-cb-frame (cb-elem-ev frame) marker h k2 below) mk2)])
+          (if inner (cons inner mk) mk))
+        (cb-rebuild (reverse (if inner (cb-frames inner '()) '()))
+                    (cons (cb-make-frame h marker k2 mk2) mk2)))))
+
+;; The frames and suspended operations of an element, innermost first, before acc.
+(define (cb-frames e acc)
+  (if (cb-slice? e)
+      (let loop ([cells (cb-slice-start e)])
+        (if (eq? cells (cb-slice-stop e))
+            acc
+            (cb-frames (car cells) (loop (cdr cells)))))
+      (cons e acc)))
+
+(define (cb-find-frame marker mk)
+  (let ([e (car mk)])
+    (if (and (cb-frame? e) (eq? (cb-frame-marker e) marker))
+        e
+        (cb-find-frame marker (cdr mk)))))
+
+;; elements are outermost first.
+(define (cb-rebuild elements mk)
+  (if (null? elements)
+      mk
+      (let ([e (car elements)])
+        (cb-rebuild
+         (cdr elements)
+         (cons (if (cb-frame? e)
+                   (cb-make-frame (cb-frame-handler e) (cb-frame-marker e) (cb-frame-k e) mk)
+                   (make-cb-under (cb-frame-below (cb-find-frame (cb-under-owner e) mk))
+                                  (cb-under-k e) (cb-under-owner e)))
+               mk)))))
+
+(define cb-abort #f)
+
+;; op-names gives the operation at each evidence index. The top-level evidence performs the operations
+;; of Interpreter.Runtime.opHandlers; any other operation ends the program as Impure.
+(define (cb-top-evidence op-names)
+  (let* ([n (vector-length op-names)]
+         [top (make-vector n)]
+         [pure (make-vector n)])
+    (do ([i 0 (+ i 1)]) ((= i n))
+      (let* ([name (vector-ref op-names i)]
+             [t (assq (string->symbol name) cb-top-level-ops)])
+        (vector-set! top i (if t
+                               (let ([f (cdr t)]) (lambda (v k mk) (k (f v) mk)))
+                               (lambda (v k mk) (cb-abort (make-cb-impure name v)))))
+        (vector-set! pure i (lambda (v k mk) (cb-error "!" name " escaped code typed as pure")))))
+    (set! cb-pure-mk (list (make-cb-elem pure)))
+    (list (make-cb-elem top))))
 
 ;; A run-time error ends the program as an uncaught Haskell error does: output so far, a message on stderr, exit 1.
-(define (cb-run body type-text)
+(define (cb-run op-names body type-text)
   (let ([r (guard (e [#t (flush-output-port (current-output-port))
                          (display-condition e (current-error-port))
                          (newline (current-error-port))
                          (exit 1)])
-             (body (lambda (v mk) (make-cb-pure v)) '()))])
+             (call/1cc
+              (lambda (abort)
+                (set! cb-abort abort)
+                (body (lambda (v mk) (make-cb-pure v)) (cb-top-evidence op-names)))))])
     (display (string-append (cb-show-result r) " : " type-text))
     (newline)
     (flush-output-port (current-output-port))))

@@ -1,0 +1,11 @@
+-- One effect-polymorphic function called with a pure and an effectful argument.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 26
+let apply f = f () in
+let twice f = do a <- f () in do b <- f () in return (a + b) in
+with handler { return x -> return x, tick _ k -> k 7 } handle
+do p <- apply (fun _ -> return 1) in
+do q <- apply (fun _ -> !tick ()) in
+do r <- twice (fun _ -> return 2) in
+do s <- twice (fun _ -> !tick ()) in
+return (p + q + r + s)

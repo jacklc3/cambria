@@ -1,0 +1,10 @@
+-- A continuation escapes in a closure and is resumed twice from outside its handler.
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (33, 63)
+do f <- with handler {
+  return x -> return (fun _ -> return x),
+  stop v k -> return (fun n -> do g <- k (n + v) in g n)
+} handle (do a <- !stop 1 in return (a * 3)) in
+do x <- f 10 in
+do y <- f 20 in
+return (x, y)

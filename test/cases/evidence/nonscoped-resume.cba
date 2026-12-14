@@ -1,0 +1,8 @@
+-- The continuation is resumed after its handler has returned, under a handler installed only then.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 105
+do f <- with handler {
+  return x -> return (fun _ -> return x),
+  op _ k -> return (fun v -> k v v)
+} handle (do x <- !op () in do y <- !other () in return (x + y)) in
+with handler { return x -> return x, other _ k -> k 100 } handle f 5

@@ -1,0 +1,14 @@
+-- An in-place clause performs an operation whose handler resumes it twice.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 11033022
+with handler {
+  return x -> return x,
+  choose _ k -> do a <- k true in do b <- k false in return (a * 1000 + b)
+} handle
+with handler {
+  return x -> return x,
+  ask _ k -> do b <- !choose () in if b then k 1 else k 2
+} handle
+do x <- !ask () in
+do y <- !ask () in
+return (x * 10 + y)

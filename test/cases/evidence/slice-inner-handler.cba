@@ -1,0 +1,18 @@
+-- State operations capture two inner handlers, which then handle operations inside the resumed continuation.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 94
+let rec loop i =
+  if i <= 0 then !get ()
+  else do x <- !get () in
+       do y <- !a x in
+       do z <- !b y in
+       do _ <- !put z in loop (i - 1) in
+with handler {
+  return x -> return (fun _ -> return x),
+  get _ k -> return (fun s -> k s s),
+  put s k -> return (fun _ -> k () s),
+  finally f -> f 1
+} handle
+with handler { return x -> return x, a x k -> do r <- k (x + 1) in return r } handle
+with handler { return x -> return x, b x k -> do r <- k (x * 2) in return (r + 0) } handle
+loop 5

@@ -1,0 +1,16 @@
+-- ops state operations in the function-carrier form, which capture the continuation, each handled
+-- by the outermost handler under depth others.
+let depth = 10 in
+let ops = 1000 in
+let rec loop i =
+  if i <= 0 then !get ()
+  else do x <- !get () in do _ <- !put (x + 1) in loop (i - 1) in
+let rec nest d =
+  if d <= 0 then loop ops
+  else with handler { return x -> return x, other _ k -> k () } handle nest (d - 1) in
+with handler {
+  return x -> return (fun _ -> return x),
+  get _ k -> return (fun s -> k s s),
+  put s k -> return (fun _ -> k () s),
+  finally f -> f 0
+} handle nest depth

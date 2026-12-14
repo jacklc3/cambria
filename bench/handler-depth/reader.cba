@@ -1,0 +1,10 @@
+-- ops tail-resumptive operations, each handled by the outermost handler under depth others.
+let depth = 10 in
+let ops = 1000 in
+let rec loop (i, acc) =
+  if i <= 0 then return acc
+  else do x <- !ask () in loop (i - 1, acc + x) in
+let rec nest d =
+  if d <= 0 then loop (ops, 0)
+  else with handler { return x -> return x, other _ k -> k () } handle nest (d - 1) in
+with handler { return x -> return x, ask _ k -> k 1 } handle nest depth

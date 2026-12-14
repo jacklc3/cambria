@@ -1,0 +1,13 @@
+-- In-place clauses under a handler whose finally performs an operation captured outside it.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 152
+with handler { return x -> return x, note n k -> do r <- k () in return (r + n) } handle
+with handler {
+  return x -> return x,
+  log n k -> k (),
+  finally x -> do _ <- !note 100 in return (x + 1)
+} handle
+do _ <- !log 1 in
+do _ <- !note 10 in
+do _ <- !log 2 in
+return 41

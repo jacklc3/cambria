@@ -1,0 +1,18 @@
+-- An operation inside an in-place clause is captured, and its continuation resumed under a handler
+-- installed only later, so the suspended clause is reinstated over different handlers.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 645
+do f <- with handler {
+  return x -> return (fun _ -> return x),
+  op _ k -> return (fun v -> k v v)
+} handle (
+  with handler {
+    return x -> return x,
+    ask _ k -> do v <- !op () in do w <- !other v in k (v * 2 + w),
+    tell n k -> do u <- !other n in k u
+  } handle
+  do a <- !ask () in
+  do b <- !tell a in
+  do c <- !other b in
+  return (a + b + c)) in
+with handler { return x -> return x, other n k -> k (n + 100) } handle f 5
