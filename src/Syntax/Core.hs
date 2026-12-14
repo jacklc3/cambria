@@ -102,6 +102,12 @@ pattern VAnnot v t <- Value (VAnnot' _ (Value -> v) t)
   where VAnnot (Value v) t = Value (VAnnot' () v t)
 
 {-# COMPLETE VGround, VVar, VFun, VRec, VHandler, VAnnot #-}
+{-# INLINE VGround #-}
+{-# INLINE VVar #-}
+{-# INLINE VFun #-}
+{-# INLINE VRec #-}
+{-# INLINE VHandler #-}
+{-# INLINE VAnnot #-}
 
 pattern CReturn :: Value -> Computation
 pattern CReturn v <- CReturn' _ (Value -> v)
@@ -140,6 +146,15 @@ pattern CAnnot c t <- CAnnot' _ c t
   where CAnnot c t = CAnnot' () c t
 
 {-# COMPLETE CReturn, COp, CDo, CIf, CCase, CApp, CHandle, CEffect, CAnnot #-}
+{-# INLINE CReturn #-}
+{-# INLINE COp #-}
+{-# INLINE CDo #-}
+{-# INLINE CIf #-}
+{-# INLINE CCase #-}
+{-# INLINE CApp #-}
+{-# INLINE CHandle #-}
+{-# INLINE CEffect #-}
+{-# INLINE CAnnot #-}
 
 instance Show (Value' a) where
   show (VGround' _ g)     = showGround show g

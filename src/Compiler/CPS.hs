@@ -61,16 +61,16 @@ caseOf ix v x1 e1 x2 e2 =
         , let1 [(var x1, call "cb-inl-value" [s])] e1
         , let1 [(var x2, call "cb-inr-value" [s])] e2 ]
 
--- Each entry calls the other, so the body is compiled once.
+-- The entry that does not hold the body calls the one that does.
 function :: Indices -> SExpr -> String -> Comp -> SExpr
-function ix self x c
-  | isDirect c = procedure (lambda [var x] (direct ix c)) (lambda [var x, k, mk] (List [k, List [self, var x], mk]))
-  | otherwise = procedure (lambda [var x] (List [self, var x, Atom "cb-id", Atom "cb-pure-mk"]))
-                          (lambda [var x, k, mk] (comp ix c))
+function ix self x c = List [Atom "letrec", List [List [self, List [Atom "case-lambda", directEntry, cpsEntry]]], self]
   where
-    procedure (List [_, ps1, b1]) (List [_, ps2, b2]) =
-      List [Atom "letrec", List [List [self, List [Atom "case-lambda", List [ps1, b1], List [ps2, b2]]]], self]
-    procedure _ _ = error "function: not lambdas"
+    directEntry
+      | isDirect c = List [List [var x], direct ix c]
+      | otherwise  = List [List [var x], List [self, var x, Atom "cb-id", Atom "cb-pure-mk"]]
+    cpsEntry
+      | isDirect c = List [List [var x, k, mk], List [k, List [self, var x], mk]]
+      | otherwise  = List [List [var x, k, mk], comp ix c]
 
 value :: Indices -> Value -> SExpr
 value ix = \case
