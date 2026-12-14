@@ -3,6 +3,8 @@
 module Inference.Infer where
 
 import Control.Monad (foldM, unless)
+import Data.Foldable (toList)
+import Data.Traversable (mapAccumL)
 import Control.Monad.Except (throwError)
 import Control.Monad.Reader (ask, local)
 import qualified Data.Map as Map
@@ -15,15 +17,17 @@ import Primitives (inbuiltOps, initialCtx)
 import Inference.Effects
 import Inference.Substitutable
 
-infer :: Computation -> Either String CompType
+-- Returns the program annotated with the type and effect row of every node, under the final substitution.
+infer :: Computation' a -> Either String (Computation' CompType, CompType)
 infer c = runInfer initialCtx $ do
-  tc <- inferComp c
+  c' <- inferComp c
   let prims = Map.fromList inbuiltOps
   mapM_ (\(op, ar) -> case Map.lookup op prims of
     Just ar' -> unify ar ar'
-    Nothing  -> return ()) (Map.toList (effectOps (effects tc)))
-  tc' <- applySubst tc
-  return tc'{ effects = closeEffects (effects tc') }
+    Nothing  -> return ()) (Map.toList (effectOps (effects (compAnnotation c'))))
+  tc' <- applySubst (compAnnotation c')
+  typed <- traverse applySubst c'
+  return (typed, tc'{ effects = closeEffects (effects tc') })
 
 lookupVariable :: Ident -> Infer ValueType
 lookupVariable x = do
@@ -52,67 +56,87 @@ generalizeComp tc = do
       genEV = free EV (value tc') Set.\\ (free EV ctx' <> free EV (effects tc'))
   return $ Forall genTV genEV (value tc')
 
-freshen :: Map.Map Ident ValueType -> Computation -> Infer (Map.Map Ident ValueType, Computation)
+freshen :: Map.Map Ident ValueType -> Computation' a -> Infer (Map.Map Ident ValueType, Computation' a)
 freshen sigma c = do
   ren <- Map.traverseWithKey (\p _ -> freshParam p) sigma
   let rho = Map.map TParam ren
       ps  = Map.mapKeys (ren Map.!) sigma
   return (ps, apply (Parameter rho) c)
 
-inferComp :: Computation -> Infer CompType
+-- Moves the annotations of c' onto c, which differs from it only in the parameter names freshen renamed.
+relabel :: Computation' b -> Computation' a -> Computation' a
+relabel c c' = snd (mapAccumL (\(a : as) _ -> (as, a)) (toList c') c)
+
+-- A value is annotated with its type and the empty effect row.
+pureType :: ValueType -> CompType
+pureType t = TComp t (Closed mempty)
+
+typeOf :: Value' CompType -> ValueType
+typeOf = value . valueAnnotation
+
+inferComp :: Computation' a -> Infer (Computation' CompType)
 inferComp = \case
-  CReturn v -> do
-    tv <- inferValue v
+  CReturn' _ v -> do
+    v' <- inferValue v
     e <- freshEffects mempty
-    return $ TComp tv e
-  CApp f v -> do
-    tf <- inferValue f
+    return $ CReturn' (TComp (typeOf v') e) v'
+  CApp' _ f v -> do
+    f' <- inferValue f
     t1 <- fresh
     t2 <- fresh
     e2 <- freshEffects mempty
-    unify tf (TFun t1 (TComp t2 e2))
+    unify (typeOf f') (TFun t1 (TComp t2 e2))
     t1' <- applySubst t1
-    checkValue v t1'
-    applySubst (TComp t2 e2)
-  COp op v -> do
-    tv <- inferValue v
+    v' <- checkValue v t1'
+    t <- applySubst (TComp t2 e2)
+    return $ CApp' t f' v'
+  COp' _ op v -> do
+    v' <- inferValue v
     t1 <- fresh
     e1 <- freshEffects mempty
-    applySubst (TComp t1 (addEffectOps (Map.singleton op (Arity tv t1)) e1))
-  CDo x c1 c2 -> do
-    t1 <- inferComp c1
+    t <- applySubst (TComp t1 (addEffectOps (Map.singleton op (Arity (typeOf v') t1)) e1))
+    return $ COp' t op v'
+  CDo' _ x c1 c2 -> do
+    c1' <- inferComp c1
+    let t1 = compAnnotation c1'
     sc <- generalizeComp t1
-    t2 <- extendVariable x sc (inferComp c2)
-    unify (effects t1) (effects t2)
-    applySubst t2
-  CIf v c1 c2 -> do
-    checkValue v TBool
-    t1 <- inferComp c1
-    t2 <- inferComp c2
-    unify t1 t2
-    applySubst t1
-  CCase v x1 c1 x2 c2 -> do
+    c2' <- extendVariable x sc (inferComp c2)
+    unify (effects t1) (effects (compAnnotation c2'))
+    t <- applySubst (compAnnotation c2')
+    return $ CDo' t x c1' c2'
+  CIf' _ v c1 c2 -> do
+    v' <- checkValue v TBool
+    c1' <- inferComp c1
+    c2' <- inferComp c2
+    unify (compAnnotation c1') (compAnnotation c2')
+    t <- applySubst (compAnnotation c1')
+    return $ CIf' t v' c1' c2'
+  CCase' _ v x1 c1 x2 c2 -> do
     tl <- fresh
     tr <- fresh
-    checkValue v (TEither tl tr)
+    v' <- checkValue v (TEither tl tr)
     tl' <- applySubst tl
     tr' <- applySubst tr
-    t1 <- extendVariable x1 (Forall mempty mempty tl') (inferComp c1)
-    t2 <- extendVariable x2 (Forall mempty mempty tr') (inferComp c2)
-    unify t1 t2
-    applySubst t1
-  CEffect op ar c -> do
-    tc <- inferComp c
-    case Map.lookup op (effectOps (effects tc)) of
+    c1' <- extendVariable x1 (Forall mempty mempty tl') (inferComp c1)
+    c2' <- extendVariable x2 (Forall mempty mempty tr') (inferComp c2)
+    unify (compAnnotation c1') (compAnnotation c2')
+    t <- applySubst (compAnnotation c1')
+    return $ CCase' t v' x1 c1' x2 c2'
+  CEffect' _ op ar c -> do
+    c' <- inferComp c
+    let tc = compAnnotation c'
+    t <- case Map.lookup op (effectOps (effects tc)) of
       Just ar' -> unify ar ar' >> applySubst tc
       Nothing -> return tc
-  CHandle v sigma c -> do
+    return $ CEffect' t op ar c'
+  CHandle' _ v sigma c -> do
     let sig = Map.fromList sigma
         badInst = Map.keysSet sig `Set.intersection` free PV sig
     unless (Set.null badInst) $ throwError
       $ "Parameter witnesses mention bound parameters: " ++ show (Set.toList badInst)
-    (sig', c') <- freshen sig c
-    tv <- inferValue v
+    (sig', c0) <- freshen sig c
+    v' <- inferValue v
+    let tv = typeOf v'
     tInVal <- fresh
     tOutVal <- fresh
     eIn <- freshEffects mempty
@@ -121,7 +145,8 @@ inferComp = \case
     ~(THandler tIn tOut) <- applySubst tv
     -- Before unifying the body's operations into the row
     let handled = Map.keysSet (effectOps (effects tIn))
-    tc <- inferComp c'
+    c' <- inferComp c0
+    let tc = compAnnotation c'
     unify (nullifyEffects (effects tIn)) (effects tOut)
     tIn' <- applySubst tIn
     unify (apply (Parameter sig') tc) tIn'
@@ -138,78 +163,88 @@ inferComp = \case
     unless (Set.null escaped) $ throwError
       $ "Escaped operations " ++ show (Set.toList escaped)
         ++ " mention parameters bound by this handler"
-    return tOut'
-  CAnnot c t -> do
-    t' <- inferComp c
-    unify t' t
-    applySubst t'
+    return $ CHandle' tOut' v' sigma (relabel c c')
+  CAnnot' _ c t -> do
+    c' <- inferComp c
+    unify (compAnnotation c') t
+    t' <- applySubst (compAnnotation c')
+    return $ CAnnot' t' c' t
 
-inferValue :: Value -> Infer ValueType
+inferValue :: Value' a -> Infer (Value' CompType)
 inferValue = \case
-  VVar x    -> lookupVariable x
-  VGround g -> case g of
-    GInt _    -> return TInt
-    GBool _   -> return TBool
-    GString _ -> return TString
-    GDouble _ -> return TDouble
-    GUnit     -> return TUnit
+  VVar' _ x -> do
+    t <- lookupVariable x
+    return $ VVar' (pureType t) x
+  VGround' _ g -> case g of
+    GInt i    -> return $ VGround' (pureType TInt) (GInt i)
+    GBool b   -> return $ VGround' (pureType TBool) (GBool b)
+    GString s -> return $ VGround' (pureType TString) (GString s)
+    GDouble d -> return $ VGround' (pureType TDouble) (GDouble d)
+    GUnit     -> return $ VGround' (pureType TUnit) GUnit
     GPair v1 v2 -> do
-      t1 <- inferValue v1
-      t2 <- inferValue v2
-      applySubst (TPair t1 t2)
+      v1' <- inferValue v1
+      v2' <- inferValue v2
+      t <- applySubst (TPair (typeOf v1') (typeOf v2'))
+      return $ VGround' (pureType t) (GPair v1' v2')
     GEither L v1 -> do
-      t1 <- inferValue v1
+      v1' <- inferValue v1
       t2 <- fresh
-      return $ TEither t1 t2
+      return $ VGround' (pureType (TEither (typeOf v1') t2)) (GEither L v1')
     GEither R v2 -> do
       t1 <- fresh
-      t2 <- inferValue v2
-      return $ TEither t1 t2
-  VFun x c -> do
+      v2' <- inferValue v2
+      return $ VGround' (pureType (TEither t1 (typeOf v2'))) (GEither R v2')
+  VFun' _ x c -> do
     t1 <- fresh
-    t2 <- extendVariable x (Forall mempty mempty t1) (inferComp c)
-    applySubst (TFun t1 t2)
-  VRec f x c -> do
+    c' <- extendVariable x (Forall mempty mempty t1) (inferComp c)
+    t <- applySubst (TFun t1 (compAnnotation c'))
+    return $ VFun' (pureType t) x c'
+  VRec' _ f x c -> do
     t1 <- fresh
     t2 <- fresh
     e2 <- freshEffects mempty
-    tBody <- extendVariable f (Forall mempty mempty (TFun t1 (TComp t2 e2)))
-             $ extendVariable x (Forall mempty mempty t1)
-             $ inferComp c
-    unify tBody (TComp t2 e2)
-    applySubst (TFun t1 tBody)
-  VHandler (Handler (RetClause xr cr) opClauses finClause) -> do
-    let processOpClause (ops, hOut) (op, OpClause x k cOp) = do
+    c' <- extendVariable f (Forall mempty mempty (TFun t1 (TComp t2 e2)))
+          $ extendVariable x (Forall mempty mempty t1)
+          $ inferComp c
+    unify (compAnnotation c') (TComp t2 e2)
+    t <- applySubst (TFun t1 (compAnnotation c'))
+    return $ VRec' (pureType t) f x c'
+  VHandler' _ (Handler (RetClause xr cr) opClauses finClause) -> do
+    let processOpClause (ops, hOut, cs) (op, OpClause x k cOp) = do
           opArg <- fresh
           opRet <- fresh
-          opOut <- extendVariable x (Forall mempty mempty opArg)
-                   $ extendVariable k (Forall mempty mempty (TFun opRet hOut))
-                   $ inferComp cOp
-          unify opOut hOut
+          cOp' <- extendVariable x (Forall mempty mempty opArg)
+                  $ extendVariable k (Forall mempty mempty (TFun opRet hOut))
+                  $ inferComp cOp
+          unify (compAnnotation cOp') hOut
           hOut' <- applySubst hOut
           ops' <- applySubst (Map.insert op (Arity opArg opRet) ops)
-          return (ops', hOut')
+          return (ops', hOut', (op, OpClause x k cOp') : cs)
 
     hInVal <- fresh
-    retOut <- extendVariable xr (Forall mempty mempty hInVal) (inferComp cr)
-    (ops, opsOut) <- foldM processOpClause (mempty, retOut) opClauses
+    cr' <- extendVariable xr (Forall mempty mempty hInVal) (inferComp cr)
+    (ops, opsOut, ocs) <- foldM processOpClause (mempty, compAnnotation cr', []) opClauses
     eIn <- freshEffects ops
-    finOut <- case finClause of
-      Nothing -> return opsOut
+    (finOut, fc') <- case finClause of
+      Nothing -> return (opsOut, Nothing)
       Just (FinClause xf cf) -> do
-        finOut <- extendVariable xf (Forall mempty mempty (value opsOut)) (inferComp cf)
-        unify (effects finOut) (effects opsOut)
-        applySubst finOut
-    applySubst (THandler (TComp hInVal eIn) finOut)
-  VAnnot v t -> do
-    t' <- inferValue v
-    unify t' t
-    applySubst t
+        cf' <- extendVariable xf (Forall mempty mempty (value opsOut)) (inferComp cf)
+        unify (effects (compAnnotation cf')) (effects opsOut)
+        finOut <- applySubst (compAnnotation cf')
+        return (finOut, Just (FinClause xf cf'))
+    t <- applySubst (THandler (TComp hInVal eIn) finOut)
+    return $ VHandler' (pureType t) (Handler (RetClause xr cr') (reverse ocs) fc')
+  VAnnot' _ v t -> do
+    v' <- inferValue v
+    unify (typeOf v') t
+    t' <- applySubst t
+    return $ VAnnot' (pureType t') v' t
 
-checkValue :: Value -> ValueType -> Infer ()
+checkValue :: Value' a -> ValueType -> Infer (Value' CompType)
 checkValue v t = do
-  t' <- inferValue v
-  unify t' t
+  v' <- inferValue v
+  unify (typeOf v') t
+  return v'
 
 mentionsEffects :: Set.Set Ident -> Map.Map Op Arity -> Set.Set Op
 mentionsEffects ps = Map.keysSet . Map.filter (not . Set.disjoint ps . free PV)

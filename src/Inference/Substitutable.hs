@@ -6,7 +6,7 @@ import qualified Data.Set as Set
 
 import Syntax.Types
 import Syntax.Core
-  ( Value(..), Computation(..), Handler(..)
+  ( Value'(..), Computation'(..), Handler'(..)
   , RetClause(..), OpClause(..), FinClause(..) )
 import Inference.Monad
 
@@ -94,32 +94,32 @@ instance Substitutable Scheme where
   free EV (Forall _ evs t)            = free EV t Set.\\ evs
   free k (Forall _ _ t)               = free k t
 
-instance Substitutable Value where
-  apply s (VGround g)      = VGround (fmap (apply s) g)
-  apply s (VHandler h)     = VHandler (apply s h)
-  apply s (VFun x c)       = VFun x (apply s c)
-  apply s (VRec f x c)     = VRec f x (apply s c)
-  apply s (VAnnot v t)     = VAnnot (apply s v) (apply s t)
-  apply _ v                = v
-  free _ _                 = mempty
+instance Substitutable (Value' a) where
+  apply s (VGround' a g)      = VGround' a (fmap (apply s) g)
+  apply s (VHandler' a h)     = VHandler' a (apply s h)
+  apply s (VFun' a x c)       = VFun' a x (apply s c)
+  apply s (VRec' a f x c)     = VRec' a f x (apply s c)
+  apply s (VAnnot' a v t)     = VAnnot' a (apply s v) (apply s t)
+  apply _ v                   = v
+  free _ _                    = mempty
 
-instance Substitutable Handler where
+instance Substitutable (Handler' a) where
   apply s (Handler (RetClause xr cr) ocs fc) =
     Handler (RetClause xr (apply s cr))
             (map (\(op, OpClause x k c) -> (op, OpClause x k (apply s c))) ocs)
             (fmap (\(FinClause xf cf) -> FinClause xf (apply s cf)) fc)
   free _ _ = mempty
 
-instance Substitutable Computation where
-  apply s (CReturn v)           = CReturn (apply s v)
-  apply s (COp op v)            = COp op (apply s v)
-  apply s (CDo x c1 c2)         = CDo x (apply s c1) (apply s c2)
-  apply s (CIf v c1 c2)         = CIf (apply s v) (apply s c1) (apply s c2)
-  apply s (CCase v x1 c1 x2 c2) = CCase (apply s v) x1 (apply s c1) x2 (apply s c2)
-  apply s (CApp v1 v2)          = CApp (apply s v1) (apply s v2)
-  apply s (CEffect op ar c)     = CEffect op (apply s ar) (apply s c)
-  apply s (CAnnot c t)          = CAnnot (apply s c) (apply s t)
-  apply s (CHandle v sig c)     = CHandle (apply s v)
-                                          (map (fmap (apply s)) sig)
-                                          (apply (shadowParams (map fst sig) s) c)
-  free _ _                      = mempty
+instance Substitutable (Computation' a) where
+  apply s (CReturn' a v)           = CReturn' a (apply s v)
+  apply s (COp' a op v)            = COp' a op (apply s v)
+  apply s (CDo' a x c1 c2)         = CDo' a x (apply s c1) (apply s c2)
+  apply s (CIf' a v c1 c2)         = CIf' a (apply s v) (apply s c1) (apply s c2)
+  apply s (CCase' a v x1 c1 x2 c2) = CCase' a (apply s v) x1 (apply s c1) x2 (apply s c2)
+  apply s (CApp' a v1 v2)          = CApp' a (apply s v1) (apply s v2)
+  apply s (CEffect' a op ar c)     = CEffect' a op (apply s ar) (apply s c)
+  apply s (CAnnot' a c t)          = CAnnot' a (apply s c) (apply s t)
+  apply s (CHandle' a v sig c)     = CHandle' a (apply s v)
+                                                (map (fmap (apply s)) sig)
+                                                (apply (shadowParams (map fst sig) s) c)
+  free _ _                         = mempty

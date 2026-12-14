@@ -21,7 +21,7 @@ import Compiler.Chez (findChez, schemeArgs, standalone, withProgram)
 import Primitives (inbuiltOps, primitives)
 import Interpreter.Semantics (Result(..))
 import Interpreter.Value
-import Syntax.Core (Ground(..), Side(..), Computation(..))
+import Syntax.Core (Ground(..), Side(..))
 import qualified Syntax.Core as Core
 
 casesDir, examplesDir, tapeFile :: FilePath
@@ -190,7 +190,7 @@ renderSamples draws = do
       inl     = VGround . GEither L
       inr     = VGround . GEither R
       unit    = VGround GUnit
-      closure = VClosure "x" (CReturn (Core.VVar "x")) (Env Map.empty)
+      closure = VClosure "x" (Core.CReturn (Core.VVar "x")) (Env Map.empty)
       doubles =
         [ 0, -0.0, 0.1, 1, 1.5, -2.25, 0.01, 0.099, 1234567, 9999999, 1.0e7, 12345678.9
         , 0.30000000000000004, 5.0e-324, 1.7976931348623157e308, 1 / 3, 2.0e-5 / 3, 100
@@ -210,7 +210,7 @@ renderSamples draws = do
            , VMap [(dbl (0 / 0), int 1), (dbl (0 / 0), int 2), (VMap [(int 1, unit)], VList [])]
            , VName a, VName b, pair (VName a) (VList [VName b])
            , VWeak Map.empty, VWeak (Map.fromList [(a, int 1), (b, int 2)])
-           , closure, VRecClosure "f" "x" (CReturn (Core.VVar "x")) (Env Map.empty)
+           , closure, VRecClosure "f" "x" (Core.CReturn (Core.VVar "x")) (Env Map.empty)
            , VPrim id, VCont [], pair closure (VPrim id)
            ]
       results =
