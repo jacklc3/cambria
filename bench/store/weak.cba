@@ -1,0 +1,26 @@
+-- A local-state handler over a weak map of size cells, then ops get-and-set steps cycling through them.
+with [$loc -> Name] handler {
+  return x     -> return (fun _ -> return x),
+  ref x k      -> do a <- !fresh () in
+                  return (fun s -> k a (winsert ((a, x), s))),
+  get a k      -> return (fun s -> k (wlookup (a, s)) s),
+  set (a, x) k -> return (fun s -> k () (winsert ((a, x), s))),
+  finally st   -> st wempty
+} handle
+
+effect !ref : Int ~> $loc.
+effect !get : $loc ~> Int.
+effect !set : $loc * Int ~> Unit.
+let size = 1000 in
+let ops = 20000 in
+let rec alloc (n, cells) =
+  if n <= 0 then return cells
+  else do a <- !ref n in alloc (n - 1, a :: cells) in
+let rec run (i, (todo, cells)) =
+  if i <= 0 then return i
+  else case todo of {
+    []        -> run (i, (cells, cells)),
+    a :: rest -> !set (a, !get a + 1) ; run (i - 1, (rest, cells))
+  } in
+do cells <- alloc (size, []) in
+run (ops, (cells, cells))

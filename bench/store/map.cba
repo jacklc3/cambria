@@ -1,0 +1,12 @@
+-- A map of size entries, then ops lookup-and-update steps cycling through its keys.
+let size = 1000 in
+let ops = 20000 in
+let rec fill (n, m) =
+  if n <= 0 then return m
+  else fill (n - 1, insert ((n, n), m)) in
+let rec run (i, (j, m)) =
+  if i <= 0 then lookup (1, m)
+  else do j' <- if j >= size then return 1 else return (j + 1) in
+       run (i - 1, (j', insert ((j', lookup (j', m) + 1), m))) in
+do m <- fill (size, empty) in
+run (ops, (0, m))
