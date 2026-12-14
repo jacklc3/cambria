@@ -152,10 +152,11 @@ schemeValue = \case
     GEither L v -> "(make-cb-inl " ++ schemeValue v ++ ")"
     GEither R v -> "(make-cb-inr " ++ schemeValue v ++ ")"
   VName a              -> "(make-cb-name " ++ show (hashUnique a) ++ ")"
-  VMap es              -> "(make-cb-map (list " ++ unwords
-                            [ "(cons " ++ schemeValue k ++ " " ++ schemeValue v ++ ")" | (k, v) <- es ] ++ "))"
-  VWeak m              -> "(make-cb-weak (list " ++ unwords
-                            [ "(cons " ++ schemeValue (VName k) ++ " " ++ schemeValue v ++ ")" | (k, v) <- Map.toList m ] ++ "))"
+  -- Inserted last to first, so the head of the association list is the newest entry.
+  VMap es              -> foldr (\(k, v) m -> "(cb-map-insert " ++ schemeValue k ++ " " ++ schemeValue v ++ " " ++ m ++ ")")
+                            "cb-empty-map" es
+  VWeak m              -> foldr (\(k, v) w -> "(cb-weak-insert " ++ schemeValue (VName k) ++ " " ++ schemeValue v ++ " " ++ w ++ ")")
+                            "cb-empty-weak" (Map.toList m)
   VList vs             -> "(make-cb-list (list " ++ unwords (map schemeValue vs) ++ "))"
   VPrim _              -> "(make-cb-prim (lambda (x) x))"
   VClosure {}          -> "(lambda (x) x)"
@@ -206,6 +207,7 @@ renderSamples draws = do
            , inl (pair (int 1) (int 2)), inr (inl unit)
            , VList [], VList [int 1, int 2, int 3], VList [VList [int 1], VList []]
            , VMap [], VMap [(int 2, str "b"), (int 1, str "a")]
+           , VMap [(dbl (0 / 0), int 1), (dbl (0 / 0), int 2), (VMap [(int 1, unit)], VList [])]
            , VName a, VName b, pair (VName a) (VList [VName b])
            , VWeak Map.empty, VWeak (Map.fromList [(a, int 1), (b, int 2)])
            , closure, VRecClosure "f" "x" (CReturn (Core.VVar "x")) (Env Map.empty)

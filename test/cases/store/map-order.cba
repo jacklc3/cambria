@@ -1,0 +1,9 @@
+-- Entries print newest first; reinserting a key moves it to the front.
+-- @expect-type: ((Map Int Str * Map Int Str) * ((Map Int Str * Map Int Str) * (Map Map Int Str Int * Int)))!{}
+-- @expect-value: Pure: (({3: "c", 2: "b", 1: "a"}, {2: "B", 3: "c", 1: "a"}), (({2: "B", 3: "c"}, {2: "B", 3: "c"}), ({{2: "B", 3: "c"}: 0, {3: "c", 2: "b", 1: "a"}: 1}, 0)))
+let m1 = insert ((3, "c"), insert ((2, "b"), insert ((1, "a"), empty))) in
+let m2 = insert ((2, "B"), m1) in
+let m3 = remove (1, m2) in
+let m4 = remove (7, m3) in
+let m5 = insert ((m3, 0), insert ((m1, 1), empty)) in
+return ((m1, m2), ((m3, m4), (m5, lookup (m3, m5))))

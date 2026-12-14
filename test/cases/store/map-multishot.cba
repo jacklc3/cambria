@@ -1,0 +1,15 @@
+-- Each resumption of a continuation sees the map as it was at capture.
+-- @expect-type: List (Map Int Str * Bool)!{}
+-- @expect-value: Pure: [({2: "dos", 3: "three", 1: "one"}, True), ({2: "dos", 1: "uno"}, True), ({1: "uno"}, False)]
+effect !choose : Unit ~> Bool.
+with handler {
+  return x    -> return (x :: []),
+  choose _ k  -> do xs <- k true in
+                 do ys <- k false in
+                 case xs of { [] -> return ys, x :: _ -> x :: ys }
+} handle
+let base = insert ((1, "one"), insert ((2, "two"), empty)) in
+do m <- if !choose () then return (insert ((3, "three"), base))
+        else return (insert ((1, "uno"), remove (2, base))) in
+do m' <- if !choose () then return (insert ((2, "dos"), m)) else return m in
+return (m', member (2, m'))

@@ -5,8 +5,8 @@
 (define-record-type cb-inl (fields value))
 (define-record-type cb-inr (fields value))
 (define-record-type cb-list (fields items))
-(define-record-type cb-map (fields entries))
-(define-record-type cb-weak (fields entries))
+(define-record-type cb-map (fields root count ghosts))
+(define-record-type cb-weak (fields root count))
 (define-record-type cb-name (fields id))
 (define-record-type cb-prim (fields proc))
 ;; A captured continuation: the pure continuation, the frames inside the handler (outermost first), and the handler.
@@ -47,11 +47,11 @@
     [(cb-map? v)
      (string-append
       "{"
-      (cb-join ", " (map (lambda (e) (string-append (cb-show (car e)) ": " (cb-show (cdr e))))
+      (cb-join ", " (map (lambda (e) (string-append (cb-show (cb-entry-key e)) ": " (cb-show (cb-entry-value e))))
                          (cb-map-entries v)))
       "}")]
     [(cb-weak? v)
-     (string-append "<weak:" (number->string (length (cb-weak-entries v))) ">")]
+     (string-append "<weak:" (number->string (cb-weak-count v)) ">")]
     [(cb-list? v) (string-append "[" (cb-join ", " (map cb-show (cb-list-items v))) "]")]
     [(cb-prim? v) "<primitive>"]
     [(cb-handler? v) (cb-handler-text v)]
@@ -189,7 +189,7 @@
     [else (and (eq (car xs) (car ys)) (cb-equal-lists? eq (cdr xs) (cdr ys)))]))
 
 (define (cb-equal-entries? a b)
-  (and (cb-equal? (car a) (car b)) (cb-equal? (cdr a) (cdr b))))
+  (and (cb-equal? (cb-entry-key a) (cb-entry-key b)) (cb-equal? (cb-entry-value a) (cb-entry-value b))))
 
 ;; The interpreter's Eq Value: structural on ground values, names, maps and lists, and False for everything else.
 (define (cb-equal? a b)
@@ -207,7 +207,9 @@
     [(cb-inr? a) (and (cb-inr? b) (cb-equal? (cb-inr-value a) (cb-inr-value b)))]
     [(cb-name? a) (and (cb-name? b) (= (cb-name-id a) (cb-name-id b)))]
     [(cb-map? a)
-     (and (cb-map? b) (cb-equal-lists? cb-equal-entries? (cb-map-entries a) (cb-map-entries b)))]
+     (and (cb-map? b)
+          (fx= (cb-map-size a) (cb-map-size b))
+          (cb-equal-lists? cb-equal-entries? (cb-map-entries a) (cb-map-entries b)))]
     [(cb-list? a)
      (and (cb-list? b) (cb-equal-lists? cb-equal? (cb-list-items a) (cb-list-items b)))]
     [else #f]))
@@ -218,14 +220,234 @@
 (define (cb-unary f)
   (make-cb-prim f))
 
-(define (cb-without-key k entries)
-  (remp (lambda (e) (cb-equal? (car e) k)) entries))
+;; A persistent hash array mapped trie. A node's bitmap marks which of the 32 slots for the next 5
+;; hash bits are used, and its vector holds them in slot order, each an entry or a subnode. Every
+;; subnode holds at least two entries, and keys whose hashes agree on all bits share a collision node.
+(define-record-type cb-node (fields bitmap slots))
+(define-record-type cb-collision (fields hash entries))
+(define-record-type cb-entry (fields hash key value stamp))
 
-(define (cb-without-name a entries)
-  (remp (lambda (e) (= (cb-name-id (car e)) (cb-name-id a))) entries))
+(define cb-hash-bits 60)
+(define cb-hash-mask (- (expt 2 cb-hash-bits) 1))
+(define cb-empty-node (make-cb-node 0 '#()))
 
-(define (cb-find-name a entries)
-  (find (lambda (e) (= (cb-name-id (car e)) (cb-name-id a))) entries))
+(define (cb-slot-bit h shift)
+  (fxsll 1 (fxand (fxsrl h shift) 31)))
+
+(define (cb-slot-index bitmap bit)
+  (fxbit-count (fxand bitmap (fx- bit 1))))
+
+(define (cb-vector-insert v i x)
+  (let* ([n (vector-length v)] [w (make-vector (fx+ n 1) x)])
+    (do ([j 0 (fx+ j 1)]) ((fx= j i)) (vector-set! w j (vector-ref v j)))
+    (do ([j i (fx+ j 1)]) ((fx= j n)) (vector-set! w (fx+ j 1) (vector-ref v j)))
+    w))
+
+(define (cb-vector-replace v i x)
+  (let ([w (vector-copy v)])
+    (vector-set! w i x)
+    w))
+
+(define (cb-vector-delete v i)
+  (let* ([n (fx- (vector-length v) 1)] [w (make-vector n)])
+    (do ([j 0 (fx+ j 1)]) ((fx= j i)) (vector-set! w j (vector-ref v j)))
+    (do ([j i (fx+ j 1)]) ((fx= j n)) (vector-set! w j (vector-ref v (fx+ j 1))))
+    w))
+
+(define (cb-hamt-find node h key same?)
+  (let loop ([node node] [shift 0])
+    (if (cb-collision? node)
+        (find (lambda (e) (same? (cb-entry-key e) key)) (cb-collision-entries node))
+        (let ([bit (cb-slot-bit h shift)] [bitmap (cb-node-bitmap node)])
+          (and (not (fx= 0 (fxand bitmap bit)))
+               (let ([child (vector-ref (cb-node-slots node) (cb-slot-index bitmap bit))])
+                 (if (cb-entry? child)
+                     (and (fx= (cb-entry-hash child) h) (same? (cb-entry-key child) key) child)
+                     (loop child (fx+ shift 5)))))))))
+
+;; A subnode holding two entries with distinct keys that agree on the hash bits below shift.
+(define (cb-hamt-pair a b shift)
+  (if (fx>= shift cb-hash-bits)
+      (make-cb-collision (cb-entry-hash a) (list a b))
+      (let ([ia (fxand (fxsrl (cb-entry-hash a) shift) 31)]
+            [ib (fxand (fxsrl (cb-entry-hash b) shift) 31)])
+        (cond
+          [(fx= ia ib) (make-cb-node (fxsll 1 ia) (vector (cb-hamt-pair a b (fx+ shift 5))))]
+          [(fx< ia ib) (make-cb-node (fxior (fxsll 1 ia) (fxsll 1 ib)) (vector a b))]
+          [else (make-cb-node (fxior (fxsll 1 ia) (fxsll 1 ib)) (vector b a))]))))
+
+;; Returns the new trie and whether e replaced an entry with an equal key.
+(define (cb-hamt-insert node e same?)
+  (let ([h (cb-entry-hash e)] [key (cb-entry-key e)])
+    (let ins ([node node] [shift 0])
+      (if (cb-collision? node)
+          (let* ([entries (cb-collision-entries node)]
+                 [others (remp (lambda (x) (same? (cb-entry-key x) key)) entries)])
+            (values (make-cb-collision h (cons e others))
+                    (not (fx= (length others) (length entries)))))
+          (let* ([bit (cb-slot-bit h shift)]
+                 [bitmap (cb-node-bitmap node)]
+                 [slots (cb-node-slots node)]
+                 [i (cb-slot-index bitmap bit)])
+            (if (fx= 0 (fxand bitmap bit))
+                (values (make-cb-node (fxior bitmap bit) (cb-vector-insert slots i e)) #f)
+                (let ([child (vector-ref slots i)])
+                  (cond
+                    [(not (cb-entry? child))
+                     (let-values ([(sub replaced) (ins child (fx+ shift 5))])
+                       (values (make-cb-node bitmap (cb-vector-replace slots i sub)) replaced))]
+                    [(and (fx= (cb-entry-hash child) h) (same? (cb-entry-key child) key))
+                     (values (make-cb-node bitmap (cb-vector-replace slots i e)) #t)]
+                    [else
+                     (values (make-cb-node bitmap
+                                           (cb-vector-replace slots i (cb-hamt-pair child e (fx+ shift 5))))
+                             #f)]))))))))
+
+;; Below the root, a node left with a single entry is replaced by that entry.
+(define (cb-hamt-shrink bitmap slots shift)
+  (if (and (fx> shift 0) (fx= (vector-length slots) 1) (cb-entry? (vector-ref slots 0)))
+      (vector-ref slots 0)
+      (make-cb-node bitmap slots)))
+
+;; Returns node itself when no entry has an equal key.
+(define (cb-hamt-remove node h key same?)
+  (let del ([node node] [shift 0])
+    (if (cb-collision? node)
+        (let* ([entries (cb-collision-entries node)]
+               [others (remp (lambda (x) (same? (cb-entry-key x) key)) entries)])
+          (cond
+            [(fx= (length others) (length entries)) node]
+            [(null? (cdr others)) (car others)]
+            [else (make-cb-collision h others)]))
+        (let* ([bit (cb-slot-bit h shift)]
+               [bitmap (cb-node-bitmap node)]
+               [slots (cb-node-slots node)]
+               [i (cb-slot-index bitmap bit)])
+          (if (fx= 0 (fxand bitmap bit))
+              node
+              (let ([child (vector-ref slots i)])
+                (if (cb-entry? child)
+                    (if (and (fx= (cb-entry-hash child) h) (same? (cb-entry-key child) key))
+                        (cb-hamt-shrink (fxxor bitmap bit) (cb-vector-delete slots i) shift)
+                        node)
+                    (let ([sub (del child (fx+ shift 5))])
+                      (if (eq? sub child)
+                          node
+                          (cb-hamt-shrink bitmap (cb-vector-replace slots i sub) shift))))))))))
+
+(define (cb-hamt-fold f acc node)
+  (cond
+    [(cb-entry? node) (f node acc)]
+    [(cb-collision? node) (fold-left (lambda (acc e) (f e acc)) acc (cb-collision-entries node))]
+    [else
+     (let ([slots (cb-node-slots node)])
+       (let loop ([i 0] [acc acc])
+         (if (fx= i (vector-length slots))
+             acc
+             (loop (fx+ i 1) (cb-hamt-fold f acc (vector-ref slots i))))))]))
+
+;; A hash consistent with cb-equal?, or #f for a value cb-equal? to nothing, itself included: one
+;; containing NaN, a closure, a weak map or anything else the interpreter's Eq Value rejects.
+(define (cb-hash-mix h x)
+  (fxxor (fxsll (fxand h (fxsrl cb-hash-mask 7)) 7) (fxsrl h (fx- cb-hash-bits 7)) x))
+
+(define (cb-hash v)
+  (cond
+    [(eq? v #t) 1]
+    [(eq? v #f) 2]
+    [(fixnum? v) (fxand v cb-hash-mask)]
+    [(flonum? v)
+     (cond
+       [(nan? v) #f]
+       [(fl= v 0.0) 3]
+       [else (fxand (equal-hash v) cb-hash-mask)])]
+    [(and (integer? v) (exact? v)) (logand v cb-hash-mask)]
+    [(string? v) (fxand (string-hash v) cb-hash-mask)]
+    [(cb-unit-rec? v) 4]
+    [(cb-pair? v)
+     (let ([a (cb-hash (cb-pair-fst v))])
+       (and a
+            (let ([b (cb-hash (cb-pair-snd v))])
+              (and b (cb-hash-mix (cb-hash-mix 5 a) b)))))]
+    [(cb-inl? v) (let ([a (cb-hash (cb-inl-value v))]) (and a (cb-hash-mix 6 a)))]
+    [(cb-inr? v) (let ([a (cb-hash (cb-inr-value v))]) (and a (cb-hash-mix 7 a)))]
+    [(cb-name? v) (cb-hash-mix 8 (cb-name-id v))]
+    [(cb-list? v)
+     (let loop ([xs (cb-list-items v)] [h 9])
+       (if (null? xs)
+           h
+           (let ([a (cb-hash (car xs))]) (and a (loop (cdr xs) (cb-hash-mix h a))))))]
+    ;; Order-insensitive, which equal maps, having the same entries, respect.
+    [(cb-map? v)
+     (and (null? (cb-map-ghosts v))
+          (call/1cc
+           (lambda (return)
+             (cb-hamt-fold
+              (lambda (e acc)
+                (let ([x (cb-hash (cb-entry-value e))])
+                  (if x (fxxor acc (cb-hash-mix (cb-entry-hash e) x)) (return #f))))
+              10
+              (cb-map-root v)))))]
+    [else #f]))
+
+;; A map's entries are ordered by stamp, newest first, which is the order of the interpreter's
+;; association list. Stamps come from one counter, so every map's entries are stamped in the order
+;; they were inserted along its history. Ghosts are entries whose keys have no hash: they never match
+;; a key, so they are kept in a list beside the trie.
+(define cb-stamp-counter 0)
+
+(define (cb-next-stamp)
+  (set! cb-stamp-counter (+ cb-stamp-counter 1))
+  cb-stamp-counter)
+
+(define cb-empty-map (make-cb-map cb-empty-node 0 '()))
+
+(define (cb-map-size m)
+  (fx+ (cb-map-count m) (length (cb-map-ghosts m))))
+
+(define (cb-map-entries m)
+  (list-sort (lambda (a b) (> (cb-entry-stamp a) (cb-entry-stamp b)))
+             (cb-hamt-fold cons (cb-map-ghosts m) (cb-map-root m))))
+
+(define (cb-map-find k m)
+  (let ([h (cb-hash k)])
+    (and h (cb-hamt-find (cb-map-root m) h k cb-equal?))))
+
+(define (cb-map-insert k v m)
+  (let* ([h (cb-hash k)] [e (make-cb-entry h k v (cb-next-stamp))])
+    (if h
+        (let-values ([(root replaced) (cb-hamt-insert (cb-map-root m) e cb-equal?)])
+          (make-cb-map root (if replaced (cb-map-count m) (fx+ (cb-map-count m) 1)) (cb-map-ghosts m)))
+        (make-cb-map (cb-map-root m) (cb-map-count m) (cons e (cb-map-ghosts m))))))
+
+(define (cb-map-remove k m)
+  (let ([h (cb-hash k)])
+    (if h
+        (let ([root (cb-hamt-remove (cb-map-root m) h k cb-equal?)])
+          (if (eq? root (cb-map-root m))
+              m
+              (make-cb-map root (fx- (cb-map-count m) 1) (cb-map-ghosts m))))
+        m)))
+
+;; Weak maps are keyed by name, as the interpreter's Data.Map Unique is, and print only their size.
+(define cb-empty-weak (make-cb-weak cb-empty-node 0))
+
+(define (cb-same-name? a b)
+  (fx= (cb-name-id a) (cb-name-id b)))
+
+(define (cb-weak-find a w)
+  (cb-hamt-find (cb-weak-root w) (cb-name-id a) a cb-same-name?))
+
+(define (cb-weak-insert a v w)
+  (let-values ([(root replaced)
+                (cb-hamt-insert (cb-weak-root w) (make-cb-entry (cb-name-id a) a v 0) cb-same-name?)])
+    (make-cb-weak root (if replaced (cb-weak-count w) (fx+ (cb-weak-count w) 1)))))
+
+(define (cb-weak-remove a w)
+  (let ([root (cb-hamt-remove (cb-weak-root w) (cb-name-id a) a cb-same-name?)])
+    (if (eq? root (cb-weak-root w))
+        w
+        (make-cb-weak root (fx- (cb-weak-count w) 1)))))
 
 ;; Keyed by the names of Primitives.primitives; aliases are resolved by the compiler.
 (define cb-primitives
@@ -247,34 +469,22 @@
    (cons "hash" (cb-unary (lambda (a) (number->string (cb-name-id a)))))
    (cons "fst" (cb-unary cb-pair-fst))
    (cons "snd" (cb-unary cb-pair-snd))
-   (cons "insert"
-         (cb-binary
-          (lambda (kv m)
-            (let ([k (cb-pair-fst kv)])
-              (make-cb-map (cons (cons k (cb-pair-snd kv)) (cb-without-key k (cb-map-entries m))))))))
-   (cons "remove"
-         (cb-binary (lambda (k m) (make-cb-map (cb-without-key k (cb-map-entries m))))))
+   (cons "insert" (cb-binary (lambda (kv m) (cb-map-insert (cb-pair-fst kv) (cb-pair-snd kv) m))))
+   (cons "remove" (cb-binary cb-map-remove))
    (cons "lookup"
          (cb-binary
           (lambda (k m)
-            (let ([e (find (lambda (e) (cb-equal? (car e) k)) (cb-map-entries m))])
-              (if e (cdr e) (cb-error "Key not found in map: " (cb-show k)))))))
-   (cons "member"
-         (cb-binary (lambda (k m) (and (find (lambda (e) (cb-equal? (car e) k)) (cb-map-entries m)) #t))))
-   (cons "winsert"
-         (cb-binary
-          (lambda (av w)
-            (let ([a (cb-pair-fst av)])
-              (make-cb-weak (cons (cons a (cb-pair-snd av)) (cb-without-name a (cb-weak-entries w))))))))
-   (cons "wremove"
-         (cb-binary (lambda (a w) (make-cb-weak (cb-without-name a (cb-weak-entries w))))))
+            (let ([e (cb-map-find k m)])
+              (if e (cb-entry-value e) (cb-error "Key not found in map: " (cb-show k)))))))
+   (cons "member" (cb-binary (lambda (k m) (and (cb-map-find k m) #t))))
+   (cons "winsert" (cb-binary (lambda (av w) (cb-weak-insert (cb-pair-fst av) (cb-pair-snd av) w))))
+   (cons "wremove" (cb-binary cb-weak-remove))
    (cons "wlookup"
          (cb-binary
           (lambda (a w)
-            (let ([e (cb-find-name a (cb-weak-entries w))])
-              (if e (cdr e) (cb-error "Entry not found in weak map: " (cb-show a)))))))
-   (cons "wmember"
-         (cb-binary (lambda (a w) (and (cb-find-name a (cb-weak-entries w)) #t))))
+            (let ([e (cb-weak-find a w)])
+              (if e (cb-entry-value e) (cb-error "Entry not found in weak map: " (cb-show a)))))))
+   (cons "wmember" (cb-binary (lambda (a w) (and (cb-weak-find a w) #t))))
    (cons "::" (cb-binary (lambda (x xs) (make-cb-list (cons x (cb-list-items xs))))))
    (cons "null" (cb-unary (lambda (xs) (null? (cb-list-items xs)))))
    (cons "_uncons"
@@ -287,8 +497,8 @@
    (cons "absurd" (cb-unary (lambda (_) (cb-error "absurd: applied to a value of type Void"))))
    (cons "_matchfail" (cb-unary (lambda (_) (cb-error "Pattern match failure: no case matched"))))
    (cons "[]" (make-cb-list '()))
-   (cons "empty" (make-cb-map '()))
-   (cons "wempty" (make-cb-weak '()))))
+   (cons "empty" cb-empty-map)
+   (cons "wempty" cb-empty-weak)))
 
 (define (cb-primitive name)
   (let ([p (assoc name cb-primitives)])

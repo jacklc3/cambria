@@ -1,0 +1,8 @@
+-- Map equality follows insertion order, as the interpreter's association lists do.
+-- @expect-type: ((Bool * Bool) * ((Str * Str) * (Bool * Bool)))!{}
+-- @expect-value: Pure: ((False, True), (("ab", "ba"), (False, False)))
+let ab = insert ((2, true), insert ((1, false), empty)) in
+let ba = insert ((1, false), insert ((2, true), empty)) in
+let ab' = insert ((2, true), remove (2, ab)) in
+let keyed = insert ((ab, "ab"), insert ((ba, "ba"), empty)) in
+return ((ab == ba, ab == ab'), ((lookup (ab', keyed), lookup (ba, keyed)), (member (insert ((3, true), ab), keyed), ab /= ab')))

@@ -1,0 +1,37 @@
+-- A weak store with many cells, updated and read back through a state handler.
+-- @expect-type: (Int * Weak Int)!{ fresh : Unit ~> Name }
+-- @expect-value: Impure: !fresh ()
+with [$loc -> Name] handler {
+  return x     -> return (fun s -> return (x, s)),
+  ref x k      -> do a <- !fresh () in
+                  return (fun s -> k a (winsert ((a, x), s))),
+  get a k      -> return (fun s -> k (wlookup (a, s)) s),
+  set (a, x) k -> return (fun s -> k () (winsert ((a, x), s))),
+  free a k     -> return (fun s -> k () (wremove (a, s))),
+  finally st   -> st wempty
+} handle
+
+effect !ref  : Int ~> $loc.
+effect !get  : $loc ~> Int.
+effect !set  : $loc * Int ~> Unit.
+effect !free : $loc ~> Unit.
+let rec alloc (n, cells) =
+  if n <= 0 then return cells
+  else do a <- !ref n in alloc (n - 1, a :: cells) in
+let rec bump cells = case cells of {
+  []       -> return (),
+  a :: as' -> !set (a, !get a * 2) ; bump as'
+} in
+let rec sum (cells, acc) = case cells of {
+  []       -> return acc,
+  a :: as' -> sum (as', acc + !get a)
+} in
+let rec freeEvery (cells, keep) = case cells of {
+  []       -> return [],
+  a :: as' -> if keep then a :: freeEvery (as', false)
+              else !free a ; freeEvery (as', true)
+} in
+do cells <- alloc (2000, []) in
+bump cells ;
+do kept <- freeEvery (cells, true) in
+sum (kept, 0)
