@@ -21,19 +21,19 @@ data Value
   | VList [Value]
 
 instance Show Value where
-  show (VGround g)      = showGround show g
-  show (VName a)        = "<a" ++ show (hashUnique a) ++ ">"
-  show (VMap entries)   = "{" ++ intercalate ", " (map (\(k,v) -> show k ++ ": " ++ show v) entries) ++ "}"
-  show (VWeak m)        = "<weak:" ++ show (Map.size m) ++ ">"
-  show (VList vs)       = "[" ++ intercalate ", " (map show vs) ++ "]"
-  show (VPrim _)        = "<primitive>"
-  show (VClosure _ _ _) = "<closure>"
+  show (VGround g)           = showGround show g
+  show (VName a)             = "<a" ++ show (hashUnique a) ++ ">"
+  show (VMap entries)        = "{" ++ intercalate ", " (map (\(k,v) -> show k ++ ": " ++ show v) entries) ++ "}"
+  show (VWeak m)             = "<weak:" ++ show (Map.size m) ++ ">"
+  show (VList vs)            = "[" ++ intercalate ", " (map show vs) ++ "]"
+  show (VPrim _)             = "<primitive>"
+  show (VClosure _ _ _)      = "<closure>"
   show (VRecClosure _ _ _ _) = "<closure>"
   show (VHandlerClosure h _) = show h
 
 instance Eq Value where
-  (VGround g1) == (VGround g2)     = g1 == g2
-  (VName a1) == (VName a2)         = a1 == a2
-  (VMap m1) == (VMap m2)           = m1 == m2
-  (VList l1) == (VList l2)         = l1 == l2
-  _ == _                           = False
+  (VGround g1) == (VGround g2) = g1 == g2
+  (VName a1) == (VName a2)     = a1 == a2
+  (VMap m1) == (VMap m2)       = m1 == m2
+  (VList l1) == (VList l2)     = l1 == l2
+  _ == _                       = False

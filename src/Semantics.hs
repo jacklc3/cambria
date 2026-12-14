@@ -24,26 +24,6 @@ instance Show Result where
   show (Pure v)         = "Pure: " ++ show v
   show (Impure op v _)  = "Impure: !" ++ op ++ " " ++ show v
 
-apply :: R.Value -> R.Value -> Result
-apply f v =
-  case f of
-    R.VClosure x c cEnv ->
-      let newEnv = def x v cEnv
-      in  eval newEnv c
-    self@(R.VRecClosure g x c cEnv) ->
-      let newEnv = def x v (def g self cEnv)
-      in  eval newEnv c
-    R.VPrim prim -> Pure $! prim v
-    _            -> error $ "Non-function in application: " ++ show f
-
-resume :: R.Value -> R.Value -> Result
-resume = apply
-
-newCont :: R.Value -> R.Value -> R.Value
-newCont f g =
-  R.VClosure "_y" (CDo "_x" (CApp (VVar "_k") (VVar "_y")) (CApp (VVar "_c") (VVar "_x")))
-    (Env (Map.fromList [("_k", f), ("_c", g)]))
-
 eval :: Env -> Computation -> Result
 eval env = \case
   CReturn v ->
@@ -63,7 +43,7 @@ eval env = \case
   CDo x c1 c2 ->
     case eval env c1 of
       Pure v               -> eval (def x v env) c2
-      Impure op v f        -> Impure op v (newCont f (rest c2))
+      Impure op v f        -> Impure op v (composeCont f (rest c2))
     where
       rest (CApp (VVar "_c") _) = find "_c" env
       rest c                    = R.VClosure x c env
@@ -76,13 +56,33 @@ eval env = \case
       R.VHandlerClosure h henv -> handle h henv env c
       v -> error $ "Non-handler in handle statement: " ++ show v
 
+apply :: R.Value -> R.Value -> Result
+apply f v =
+  case f of
+    R.VClosure x c cEnv ->
+      let newEnv = def x v cEnv
+      in  eval newEnv c
+    self@(R.VRecClosure g x c cEnv) ->
+      let newEnv = def x v (def g self cEnv)
+      in  eval newEnv c
+    R.VPrim prim -> Pure $! prim v
+    _            -> error $ "Non-function in application: " ++ show f
+
+resume :: R.Value -> R.Value -> Result
+resume = apply
+
+composeCont :: R.Value -> R.Value -> R.Value
+composeCont f g =
+  R.VClosure "_y" (CDo "_x" (CApp (VVar "_k") (VVar "_y")) (CApp (VVar "_c") (VVar "_x")))
+    (Env (Map.fromList [("_k", f), ("_c", g)]))
+
 handle :: Handler -> Env -> Env -> Computation -> Result
 handle h henv env c =
   case finClause h of
     Just (FinClause x c') ->
       case handle h{ finClause = Nothing } henv env c of
         Pure v        -> eval (def x v henv) c'
-        Impure op v f -> Impure op v (newCont f (R.VClosure x c' henv))
+        Impure op v f -> Impure op v (composeCont f (R.VClosure x c' henv))
     Nothing ->
       case eval env c of
         Pure v ->
