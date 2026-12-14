@@ -1,7 +1,8 @@
 name: CI
 
-# Builds the interpreter and runs the test suite, which covers test/cases and
-# every programme in examples/.
+# Builds the interpreter and the compiler and runs the test suites: cambria-test
+# covers test/cases and every programme in examples/, and cambria-diff runs
+# them all through both back ends and compares the output.
 
 on:
   push:
@@ -11,6 +12,7 @@ on:
       - test/**
       - examples/**
       - cambria.cabal
+      - runtime/**
       - .github/workflows/ci.yml
   pull_request:
     branches: [main]
@@ -32,6 +34,13 @@ jobs:
     steps:
       # paper/ is a submodule on a private remote, so leave submodules off.
       - uses: actions/checkout@v7
+
+      # The compiler's backend. The differential suite runs it.
+      - name: Install Chez Scheme
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq chezscheme
+          command -v scheme || command -v chezscheme
 
       - uses: haskell-actions/setup@v2
         id: setup
