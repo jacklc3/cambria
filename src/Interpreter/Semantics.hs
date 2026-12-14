@@ -18,86 +18,67 @@ def x v (Env env) = Env (Map.insert x v env)
 
 data Result
   = Pure R.Value
-  | Impure Op R.Value R.Value
+  | Impure Op R.Value R.Cont
 
 instance Show Result where
   show (Pure v)         = "Pure: " ++ show v
   show (Impure op v _)  = "Impure: !" ++ op ++ " " ++ show v
 
-eval :: Env -> Computation -> Result
-eval env = \case
+eval :: Env -> R.Cont -> Computation -> Result
+eval env k = \case
   CReturn v ->
-    Pure (evalValue env v)
+    resume k (evalValue env v)
   CApp f v ->
-    apply (evalValue env f) (evalValue env v)
+    case evalValue env f of
+      R.VClosure x c cEnv ->
+        let newEnv = def x (evalValue env v) cEnv
+        in  eval newEnv k c
+      self@(R.VRecClosure g x c cEnv) ->
+        let newEnv = def x (evalValue env v) (def g self cEnv)
+        in  eval newEnv k c
+      R.VCont k'   -> resume (k' ++ k) (evalValue env v)
+      R.VPrim prim -> resume k $! prim (evalValue env v)
+      _            -> error $ "Non-function in application: " ++ show f
   CIf b c1 c2 ->
     case evalValue env b of
-      R.VGround (GBool True)  -> eval env c1
-      R.VGround (GBool False) -> eval env c2
+      R.VGround (GBool True)  -> eval env k c1
+      R.VGround (GBool False) -> eval env k c2
       v                       -> error $ "Non-boolean in if condition: " ++ show v
   CCase e x1 c1 x2 c2 ->
     case evalValue env e of
-      R.VGround (GEither L v) -> eval (def x1 v env) c1
-      R.VGround (GEither R v) -> eval (def x2 v env) c2
+      R.VGround (GEither L v) -> eval (def x1 v env) k c1
+      R.VGround (GEither R v) -> eval (def x2 v env) k c2
       v                       -> error $ "Non-either in case analysis: " ++ show v
   CDo x c1 c2 ->
-    case eval env c1 of
-      Pure v               -> eval (def x v env) c2
-      Impure op v f        -> Impure op v (composeCont f (rest c2))
-    where
-      rest (CApp (VVar "_c") _) = find "_c" env
-      rest c                    = R.VClosure x c env
-  CEffect _ _ c -> eval env c
-  CAnnot c _ -> eval env c
+    eval env (R.FDo x c2 env : k) c1
+  CEffect _ _ c -> eval env k c
+  CAnnot c _ -> eval env k c
   COp op v ->
-    Impure op (evalValue env v) (R.VClosure "_y" (CReturn (VVar "_y")) env)
+    dispatch [] k
+    where
+      dispatch inner (fr@(R.FHandle h henv) : outer)
+        | Just (OpClause x r cop) <- lookup op (opClauses h) =
+            let newEnv = def x (evalValue env v) $ def r (R.VCont (reverse (fr : inner))) henv
+            in  eval newEnv outer cop
+      dispatch inner (fr : outer) = dispatch (fr : inner) outer
+      dispatch _ [] = Impure op (evalValue env v) k
   CHandle hv _ c ->
     case evalValue env hv of
-      R.VHandlerClosure h henv -> handle h henv env c
+      R.VHandlerClosure h henv -> case finClause h of
+        Just (FinClause x c') ->
+          eval env (R.FHandle h{ finClause = Nothing } henv : R.FDo x c' henv : k) c
+        Nothing ->
+          eval env (R.FHandle h henv : k) c
       v -> error $ "Non-handler in handle statement: " ++ show v
 
-apply :: R.Value -> R.Value -> Result
-apply f v =
-  case f of
-    R.VClosure x c cEnv ->
-      let newEnv = def x v cEnv
-      in  eval newEnv c
-    self@(R.VRecClosure g x c cEnv) ->
-      let newEnv = def x v (def g self cEnv)
-      in  eval newEnv c
-    R.VPrim prim -> Pure $! prim v
-    _            -> error $ "Non-function in application: " ++ show f
-
-resume :: R.Value -> R.Value -> Result
-resume = apply
-
-composeCont :: R.Value -> R.Value -> R.Value
-composeCont f g =
-  R.VClosure "_y" (CDo "_x" (CApp (VVar "_k") (VVar "_y")) (CApp (VVar "_c") (VVar "_x")))
-    (Env (Map.fromList [("_k", f), ("_c", g)]))
-
-handle :: Handler -> Env -> Env -> Computation -> Result
-handle h henv env c =
-  case finClause h of
-    Just (FinClause x c') ->
-      case handle h{ finClause = Nothing } henv env c of
-        Pure v        -> eval (def x v henv) c'
-        Impure op v f -> Impure op v (composeCont f (R.VClosure x c' henv))
-    Nothing ->
-      case eval env c of
-        Pure v ->
-          let RetClause x cr = retClause h
-          in  eval (def x v henv) cr
-        Impure op v f ->
-          case lookup op (opClauses h) of
-            Just (OpClause x k cop) ->
-              let newEnv = def x v $ def k (deepHandle f) henv
-              in  eval newEnv cop
-            Nothing -> Impure op v (deepHandle f)
-          where
-            deepHandle f' =
-              R.VClosure "_y" (CHandle (VVar "_h") [] (CApp (VVar "_k") (VVar "_y")))
-                (Env (Map.fromList [("_h", R.VHandlerClosure h henv), ("_k", f')]))
+resume :: R.Cont -> R.Value -> Result
+resume k v =
+  case k of
+    [] -> Pure v
+    R.FDo x c env : k' -> eval (def x v env) k' c
+    R.FHandle h henv : k' ->
+      let RetClause x cr = retClause h
+      in  eval (def x v henv) k' cr
 
 evalValue :: Env -> Value -> R.Value
 evalValue env = \case

@@ -13,12 +13,17 @@ import Interpreter.Value (Env(..))
 type Live  = Set.Set R.Name
 type Sweep a = (Any, a)
 
-collect :: R.Value -> R.Value
+collect :: R.Cont -> R.Cont
 collect k =
   let saturate live =
-        let live' = markValue live k
+        let live' = markCont live k
         in if live' == live then live else saturate live'
-  in snd (sweepValue (saturate Set.empty) k)
+  in snd (sweepCont (saturate Set.empty) k)
+
+markCont :: Live -> R.Cont -> Live
+markCont marked = foldMap $ \case
+  R.FDo x c e   -> markComp marked (Set.singleton x) e c
+  R.FHandle h e -> markHandler marked Set.empty e h
 
 markValue :: Live -> R.Value -> Live
 markValue marked = \case
@@ -30,6 +35,7 @@ markValue marked = \case
   R.VClosure x c e      -> markComp marked (Set.singleton x) e c
   R.VRecClosure g x c e -> markComp marked (Set.fromList [g, x]) e c
   R.VHandlerClosure h e -> markHandler marked Set.empty e h
+  R.VCont k             -> markCont marked k
   R.VPrim _             -> mempty
 
 markSyntax :: Live -> Set.Set Ident -> Env -> Value -> Live
@@ -77,10 +83,16 @@ sweepValue lv = share $ \case
   R.VClosure x c e      -> R.VClosure x c <$> sweepEnv lv e
   R.VRecClosure g x c e -> R.VRecClosure g x c <$> sweepEnv lv e
   R.VHandlerClosure h e -> R.VHandlerClosure h <$> sweepEnv lv e
+  R.VCont k             -> R.VCont <$> sweepCont lv k
   R.VWeak m             -> (Any (Map.size survivors < Map.size m), R.VWeak)
                              <*> traverse (sweepValue lv) survivors
                              where survivors = Map.restrictKeys m lv
   v                     -> return v
+
+sweepCont :: Live -> R.Cont -> Sweep R.Cont
+sweepCont lv = share $ traverse $ share $ \case
+  R.FDo x c e   -> R.FDo x c <$> sweepEnv lv e
+  R.FHandle h e -> R.FHandle h <$> sweepEnv lv e
 
 sweepEnv :: Live -> Env -> Sweep Env
 sweepEnv lv = share $ \(Env e) -> Env <$> traverse (sweepValue lv) e

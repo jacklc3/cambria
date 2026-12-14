@@ -14,11 +14,18 @@ data Value
   | VClosure Ident Computation Env
   | VRecClosure Ident Ident Computation Env
   | VHandlerClosure Handler Env
+  | VCont Cont
   | VPrim (Value -> Value)
   | VName Name
   | VMap [(Value, Value)]
   | VWeak (Map.Map Name Value)
   | VList [Value]
+
+data Frame
+  = FDo Ident Computation Env
+  | FHandle Handler Env
+
+type Cont = [Frame]
 
 instance Show Value where
   show (VGround g)           = showGround show g
@@ -30,6 +37,7 @@ instance Show Value where
   show (VClosure _ _ _)      = "<closure>"
   show (VRecClosure _ _ _ _) = "<closure>"
   show (VHandlerClosure h _) = show h
+  show (VCont _)             = "<closure>"
 
 instance Eq Value where
   (VGround g1) == (VGround g2) = g1 == g2

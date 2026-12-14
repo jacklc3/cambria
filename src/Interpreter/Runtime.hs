@@ -13,7 +13,7 @@ import Primitives (inbuiltOps)
 import Interpreter.Primitives (initialEnv)
 import Elaborate (elaborate)
 
-type OpTable = [(Op, Value -> Value -> IO Result)]
+type OpTable = [(Op, Value -> Cont -> IO Result)]
 
 opHandlers :: OpTable
 opHandlers = [ (op, handler op) | (op, _) <- inbuiltOps ]
@@ -43,6 +43,6 @@ interpret ops src =
   case elaborate src of
     Left err       -> return (Left err)
     Right (ast, t) -> do
-      result <- handleIO ops (eval initialEnv ast)
+      result <- handleIO ops (eval initialEnv [] ast)
       let rendered = show result ++ " : " ++ show t
       Right rendered <$ evaluate (foldr seq () rendered)

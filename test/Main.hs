@@ -38,7 +38,7 @@ type Run = Either String (String, String)
 run :: String -> Run
 run src = do
   (ast, t) <- elaborate src
-  return (show t, show (eval initialEnv ast))
+  return (show t, show (eval initialEnv [] ast))
 
 findCases :: FilePath -> IO [FilePath]
 findCases root = do
