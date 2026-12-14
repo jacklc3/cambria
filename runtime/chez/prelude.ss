@@ -1,3 +1,4 @@
+;; Provisional runtime representation: ints, doubles, booleans and strings are native Scheme values, closures are procedures.
 (define-record-type cb-unit-rec)
 (define cb-unit (make-cb-unit-rec))
 (define-record-type cb-pair (fields fst snd))
@@ -9,11 +10,12 @@
 (define-record-type cb-name (fields id))
 (define-record-type cb-prim (fields proc))
 (define-record-type cb-cont (fields proc))
-(define-record-type cb-handler (fields text clauses))
+(define-record-type cb-handler (fields text clauses))  ; text is the handler's Show output, which the interpreter prints
 
 (define-record-type cb-pure (fields value))
 (define-record-type cb-impure (fields op value k))
 
+;; Numbered from 1 in creation order, as Data.Unique's hashUnique is in a fresh process.
 (define cb-name-counter 0)
 (define (cb-fresh-name)
   (set! cb-name-counter (+ cb-name-counter 1))
@@ -50,7 +52,7 @@
     [(cb-list? v) (string-append "[" (cb-join ", " (map cb-show (cb-list-items v))) "]")]
     [(cb-prim? v) "<primitive>"]
     [(cb-handler? v) (cb-handler-text v)]
-    [(cb-cont? v) "<closure>"]
+    [(cb-cont? v) "<closure>"]  ; the interpreter shows VCont as <closure>
     [(procedure? v) "<closure>"]
     [else (error 'cb-show "not a Cambria runtime value" v)]))
 
@@ -68,7 +70,8 @@
       [(char=? (string-ref s i) c) i]
       [else (loop (+ i 1))])))
 
-;; Chez marks subnormals with a |precision suffix.
+;; Returns digits ds and exponent e with x = 0.ds * 10^e, like GHC's floatToDigits. Chez prints
+;; the same shortest round-trip digits, and marks subnormals with a |precision suffix.
 (define (cb-float-digits x)
   (let* ([printed (number->string x)]
          [s (substring printed 0 (or (cb-string-index printed #\|) (string-length printed)))]
@@ -90,6 +93,7 @@
          (strip (substring ds 0 (- (string-length ds) 1)) e)]
         [else (values ds e)]))))
 
+;; GHC's show for Double: fixed notation when 0.1 <= x < 10^7, otherwise d.ddde<n>.
 (define (cb-show-double x)
   (cond
     [(nan? x) "NaN"]
@@ -111,6 +115,7 @@
                [(<= n e) (string-append ds (make-string (- e n) #\0) ".0")]
                [else (string-append (substring ds 0 e) "." (substring ds e n))]))))]))
 
+;; GHC's escape names for control characters, with \a \b \t \n \v \f \r taking their short forms.
 (define cb-ascii-names
   '#("NUL" "SOH" "STX" "ETX" "EOT" "ENQ" "ACK" "a" "b" "t" "n" "v" "f" "r" "SO" "SI"
      "DLE" "DC1" "DC2" "DC3" "DC4" "NAK" "SYN" "ETB" "CAN" "EM" "SUB" "ESC"
@@ -119,6 +124,7 @@
 (define (cb-ascii-digit? c)
   (and (char>=? c #\0) (char<=? c #\9)))
 
+;; GHC's show for String: \& separates a numeric escape from a following digit, and \SO from a following H.
 (define (cb-show-string s)
   (let loop ([cs (string->list s)] [acc '("\"")])
     (if (null? cs)
@@ -139,6 +145,7 @@
                   [else (string-append "\\" (vector-ref cb-ascii-names n))])])
           (loop (cdr cs) (cons piece acc))))))
 
+;; --random-tape FILE: one double per line, drawn in order and cycled, exactly as cambria --random-tape draws them.
 (define (cb-read-tape file)
   (call-with-input-file file
     (lambda (port)

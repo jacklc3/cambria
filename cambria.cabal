@@ -120,6 +120,7 @@ executable cambria-wasm
 test-suite cambria-test
   import:           interpreter, tooling
   type:             exitcode-stdio-1.0
+  -- Not Main.hs: cabal-install 3.8 resolves that to src/Main.hs.
   main-is:          Spec.hs
   hs-source-dirs:   test, src
 
@@ -130,6 +131,7 @@ test-suite cambria-test
 test-suite cambria-diff
   import:           interpreter, tooling
   type:             exitcode-stdio-1.0
+  -- Not Main.hs, for the same reason as cambria-test.
   main-is:          Diff.hs
   hs-source-dirs:   test/diff, src
   ghc-options:      -threaded

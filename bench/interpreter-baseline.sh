@@ -1,5 +1,6 @@
 #!/bin/bash
 # Usage: bench/interpreter-baseline.sh [RUNS] > bench/interpreter-baseline.md
+# The random tape makes every run do the same work; the first row is start-up cost alone.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."

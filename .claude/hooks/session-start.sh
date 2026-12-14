@@ -11,6 +11,7 @@ if [ "$(id -u)" -ne 0 ]; then
   SUDO="sudo"
 fi
 
+# Ubuntu's chezscheme package installs the binary as both scheme and chezscheme.
 if ! command -v cabal >/dev/null 2>&1 \
    || ! command -v ghc   >/dev/null 2>&1 \
    || ! command -v alex  >/dev/null 2>&1 \

@@ -10,6 +10,7 @@ import Interpreter.Semantics (resume)
 import Interpreter.Value
 import Syntax.Core (Ground(..))
 
+-- Draws come from the tape in order, cycling, the same way the Chez prelude reads it.
 taped :: [Double] -> IO OpTable
 taped []    = fail "empty random tape"
 taped draws = do

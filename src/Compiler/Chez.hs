@@ -20,6 +20,7 @@ findChez = lookupEnv "CHEZ" >>= \case
     firstFound []         = return Nothing
     firstFound (c : rest) = findExecutable c >>= maybe (firstFound rest) (return . Just)
 
+-- CAMBRIA_PRELUDE, then the installed data file, then the source tree, for in-place runs.
 preludePath :: IO FilePath
 preludePath = lookupEnv "CAMBRIA_PRELUDE" >>= \case
   Just p  -> return p

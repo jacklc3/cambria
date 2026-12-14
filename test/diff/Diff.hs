@@ -31,9 +31,11 @@ tapeFile    = "test/random-tape.txt"
 timeLimit :: Int
 timeLimit = 300
 
+-- Caps the interpreter's heap so a runaway programme cannot exhaust the machine.
 interpreterRts :: [String]
 interpreterRts = ["+RTS", "-M8g", "-RTS"]
 
+-- Rejected: both sides stop at the shared front end with identical output.
 data Status
   = Match
   | Rejected
@@ -63,6 +65,7 @@ failing = \case
 
 type Outcome = Either String (ExitCode, String, String)
 
+-- Both executables read sources in the locale's encoding, and the cases are UTF-8.
 runSide :: FilePath -> [String] -> IO Outcome
 runSide exe args = do
   environment <- getEnvironment
@@ -82,6 +85,7 @@ describe (code, out, err) =
   "exit " ++ show code ++ "\n" ++ indent out ++ (if null err then "" else "\n    stderr:\n" ++ indent err)
   where indent = intercalate "\n" . map ("      " ++) . lines
 
+-- cambria-chez exits 2 on a front-end error, 3 when not yet compiled, 4 without Chez.
 diffFile :: FilePath -> IO Status
 diffFile path = do
   let tape = ["--random-tape", tapeFile, path]
@@ -127,6 +131,7 @@ printGroup grp@((p, _) : _) = do
     maybe (return ()) putStrLn (detail s)) grp
   putStrLn ""
 
+-- Builds the prelude's representation of a value, for the rendering check.
 schemeValue :: Value -> String
 schemeValue = \case
   VGround g -> case g of
@@ -203,6 +208,7 @@ renderSamples draws = do
         , Impure "print" (str "hi") [], Impure "flip" unit [], Impure "get" (VName a) [] ]
   return (values, results)
 
+-- Renders sample values and every tape draw with both Show and the prelude, and compares.
 renderCheck :: [Double] -> IO Status
 renderCheck draws = findChez >>= \case
   Nothing   -> return (Error "Chez Scheme not found: install it or set CHEZ")
