@@ -36,8 +36,7 @@ main = do
     Just o  -> do
       content <- readFile (source o)
       case compile content of
-        Left (Rejected err) -> putStrLn err >> exitWith (ExitFailure 2)  -- cambria-diff relies on exit codes 2, 3 and 4
-        Left NotYetCompiled -> failWith 3 "not yet compiled"
+        Left (Rejected err) -> putStrLn err >> exitWith (ExitFailure 2)  -- cambria-diff relies on exit codes 2 and 4
         Right prog          -> do
           program <- standalone prog
           case emitTo o of

@@ -70,6 +70,9 @@ common compiler
     Inference.Substitutable
     Inference.Unify
     Inference.Effects
+    Compiler.IR
+    Compiler.Scheme
+    Compiler.CPS
     Compiler.Compile
     Compiler.Chez
     Paths_cambria

@@ -18,6 +18,7 @@ import System.Process (env, proc, readCreateProcessWithExitCode, readProcessWith
 import System.Timeout (timeout)
 
 import Compiler.Chez (findChez, schemeArgs, standalone, withProgram)
+import Primitives (inbuiltOps, primitives)
 import Interpreter.Semantics (Result(..))
 import Interpreter.Value
 import Syntax.Core (Ground(..), Side(..), Computation(..))
@@ -35,11 +36,17 @@ timeLimit = 300
 interpreterRts :: [String]
 interpreterRts = ["+RTS", "-M8g", "-RTS"]
 
+-- Calls !gc, which compiled code does not support until weak stores are collected (spec, Deferred).
+skipped :: [FilePath]
+skipped =
+  [ "examples/local_state_gc.cba"
+  ]
+
 -- Rejected: both sides stop at the shared front end with identical output.
 data Status
   = Match
   | Rejected
-  | NotYetCompiled
+  | Skipped
   | Mismatch String
   | Error String
 
@@ -47,7 +54,7 @@ label :: Status -> String
 label = \case
   Match          -> "match"
   Rejected       -> "rejected"
-  NotYetCompiled -> "not yet compiled"
+  Skipped        -> "skipped"
   Mismatch _     -> "MISMATCH"
   Error _        -> "ERROR"
 
@@ -85,25 +92,26 @@ describe (code, out, err) =
   "exit " ++ show code ++ "\n" ++ indent out ++ (if null err then "" else "\n    stderr:\n" ++ indent err)
   where indent = intercalate "\n" . map ("      " ++) . lines
 
--- cambria-chez exits 2 on a front-end error, 3 when not yet compiled, 4 without Chez.
+-- cambria-chez exits 2 on a front-end error and 4 without Chez.
 diffFile :: FilePath -> IO Status
-diffFile path = do
-  let tape = ["--random-tape", tapeFile, path]
-  compiled <- runSide "cambria-chez" tape
-  interp   <- runSide "cambria" (interpreterRts ++ tape)
-  return $ case (interp, compiled) of
-    (Left e, _) -> Error e
-    (_, Left e) -> Error e
-    (Right i@(ci, oi, _), Right c@(cc, oc, _)) -> case cc of
-      ExitFailure 3 -> NotYetCompiled
-      ExitFailure 4 -> Error ("cambria-chez could not find Chez Scheme\n" ++ describe c)
-      ExitFailure 2
-        | not (succeeded ci) && oi == oc -> Rejected
-        | otherwise -> Mismatch ("only the compiler's front end rejects it\n  interpreter: "
-                                 ++ describe i ++ "\n  compiler: " ++ describe c)
-      _
-        | succeeded ci == succeeded cc && oi == oc -> Match
-        | otherwise -> Mismatch ("  interpreter: " ++ describe i ++ "\n  compiler: " ++ describe c)
+diffFile path
+  | path `elem` skipped = return Skipped
+  | otherwise = do
+    let tape = ["--random-tape", tapeFile, path]
+    compiled <- runSide "cambria-chez" tape
+    interp   <- runSide "cambria" (interpreterRts ++ tape)
+    return $ case (interp, compiled) of
+      (Left e, _) -> Error e
+      (_, Left e) -> Error e
+      (Right i@(ci, oi, _), Right c@(cc, oc, _)) -> case cc of
+        ExitFailure 4 -> Error ("cambria-chez could not find Chez Scheme\n" ++ describe c)
+        ExitFailure 2
+          | not (succeeded ci) && oi == oc -> Rejected
+          | otherwise -> Mismatch ("only the compiler's front end rejects it\n  interpreter: "
+                                   ++ describe i ++ "\n  compiler: " ++ describe c)
+        _
+          | succeeded ci == succeeded cc && oi == oc -> Match
+          | otherwise -> Mismatch ("  interpreter: " ++ describe i ++ "\n  compiler: " ++ describe c)
 
 findCases :: FilePath -> IO [FilePath]
 findCases root = do
@@ -152,8 +160,8 @@ schemeValue = \case
   VPrim _              -> "(make-cb-prim (lambda (x) x))"
   VClosure {}          -> "(lambda (x) x)"
   VRecClosure {}       -> "(lambda (x) x)"
-  VCont _              -> "(make-cb-cont (lambda (x) x))"
-  VHandlerClosure h _  -> "(make-cb-handler " ++ schemeString (show h) ++ " '())"
+  VCont _              -> "(make-cb-cont #f '() #f)"
+  VHandlerClosure h _  -> "(make-cb-handler " ++ schemeString (show h) ++ " #f '() #f)"
 
 schemeDouble :: Double -> String
 schemeDouble d
@@ -231,6 +239,30 @@ renderCheck draws = findChez >>= \case
             | (h, c) <- zip shows' (lines o ++ repeat "<missing>"), h /= c ]
       Right r -> Error (describe r)
 
+-- The prelude must define exactly the primitives of Primitives.primitives and the operations of inbuiltOps.
+keysCheck :: IO Status
+keysCheck = findChez >>= \case
+  Nothing   -> return (Error "Chez Scheme not found: install it or set CHEZ")
+  Just chez -> do
+    program <- standalone $ unlines
+      [ "(for-each (lambda (p) (display (car p)) (newline)) cb-primitives)"
+      , "(display \"--\") (newline)"
+      , "(for-each (lambda (p) (display (symbol->string (car p))) (newline)) cb-top-level-ops)" ]
+    out <- try (withProgram program $ \file -> readProcessWithExitCode chez (schemeArgs file []) "")
+    return $ case out of
+      Left e -> Error (show (e :: SomeException))
+      Right (ExitSuccess, o, _) ->
+        let (prims, ops) = break (== "--") (lines o)
+            differ name expected actual
+              | sort expected == sort actual = []
+              | otherwise = [ "  " ++ name ++ " only in Haskell: " ++ unwords (filter (`notElem` actual) expected)
+                              ++ "\n  " ++ name ++ " only in the prelude: " ++ unwords (filter (`notElem` expected) actual) ]
+        in  case differ "primitives" (Map.keys primitives) prims
+                 ++ differ "operations" (map fst inbuiltOps) (drop 1 ops) of
+              []    -> Match
+              diffs -> Mismatch (intercalate "\n" diffs)
+      Right r -> Error (describe r)
+
 main :: IO ()
 main = do
   hSetEncoding stdout utf8
@@ -246,9 +278,12 @@ main = do
     else return args
 
   render <- renderCheck draws
-  putStrLn $ "── rendering ──"
+  keys   <- keysCheck
+  putStrLn $ "── prelude ──"
   putStrLn $ label render ++ ": prelude rendering agrees with Show"
   maybe (return ()) putStrLn (detail render)
+  putStrLn $ label keys ++ ": prelude defines exactly the primitives and top-level operations"
+  maybe (return ()) putStrLn (detail keys)
   putStrLn ""
 
   results <- forM files $ \f -> (,) f <$> diffFile f
@@ -258,7 +293,7 @@ main = do
       count l  = length (filter ((== l) . label) statuses)
       summary  = intercalate ", "
         [ show (count l) ++ " " ++ l
-        | l <- ["match", "rejected", "not yet compiled", "MISMATCH", "ERROR"] ]
+        | l <- ["match", "rejected", "skipped", "MISMATCH", "ERROR"] ]
   putStrLn $ "Differential summary (" ++ show (length results) ++ " files): " ++ summary
-  putStrLn $ "Rendering check: " ++ label render
-  if any failing (render : statuses) then exitFailure else exitSuccess
+  putStrLn $ "Rendering check: " ++ label render ++ ", keys check: " ++ label keys
+  if any failing (render : keys : statuses) then exitFailure else exitSuccess
