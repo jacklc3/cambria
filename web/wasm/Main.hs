@@ -7,10 +7,10 @@ import Control.Exception (ErrorCall(..), SomeException, throwIO, try)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import GHC.Wasm.Prim
 
-import Runtime (OpTable, runIO, opHandlers)
-import Runtime.Value
-import Semantics (resume)
-import Syntax (Ground(..))
+import Interpreter.Runtime (OpTable, interpret, opHandlers)
+import Interpreter.Value
+import Interpreter.Semantics (resume)
+import Syntax.Core (Ground(..))
 
 foreign export javascript "runCambria"
   runCambria :: JSString -> IO JSVal
@@ -25,7 +25,7 @@ main = return ()   -- unused: linked with -no-hs-main, driven from JS
 runCambria :: JSString -> IO JSVal
 runCambria src = do
   ref     <- newIORef []
-  outcome <- try (runIO (playgroundOps ref) (fromJSString src))
+  outcome <- try (interpret (playgroundOps ref) (fromJSString src))
   prefix  <- unlines . reverse <$> readIORef ref
   case outcome of
     Left e           -> reply False (prefix ++ message e)

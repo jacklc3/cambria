@@ -8,7 +8,7 @@ import Control.Monad.Reader (ask, local)
 import qualified Data.Map as Map
 import qualified Data.Set as Set
 
-import Syntax
+import Syntax.Core
 import Inference.Monad
 import Inference.Unify (unify)
 import Primitives (inbuiltOps, initialCtx)

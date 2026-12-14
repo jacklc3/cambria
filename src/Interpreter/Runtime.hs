@@ -1,18 +1,17 @@
-module Runtime (OpTable, runIO, opHandlers, compile) where
+module Interpreter.Runtime (OpTable, interpret, opHandlers) where
 
 import Control.Exception (evaluate)
 import Data.Unique (newUnique)
 import System.Random (randomIO)
 
-import GC (collect)
-import Semantics (Result(..), eval, resume)
-import Syntax hiding (Value(..))
-import Runtime.Value
+import Interpreter.GC (collect)
+import Interpreter.Semantics (Result(..), eval, resume)
+import Syntax.Core hiding (Value(..))
+import Interpreter.Value
 
-import Primitives (initialEnv, inbuiltOps)
-import Inference.Infer (infer)
-import Parsing.Parser (parse)
-import Parsing.Desugar (desugar)
+import Primitives (inbuiltOps)
+import Interpreter.Primitives (initialEnv)
+import Elaborate (elaborate)
 
 type OpTable = [(Op, Value -> Value -> IO Result)]
 
@@ -28,13 +27,6 @@ opHandlers = [ (op, handler op) | (op, _) <- inbuiltOps ]
     handler "uniform"   = \_                     k -> resume k . VGround . GDouble       <$> randomIO
     handler op          = error $ "Runtime: no handler for !" ++ op
 
--- Parses, desugars and infers
-compile :: String -> Either String (Computation, CompType)
-compile src = do
-  ast <- parse src >>= desugar
-  t <- infer ast
-  return (ast, t)
-
 -- Handles effects at the top level with the given table
 handleIO :: OpTable -> Result -> IO Result
 handleIO ops r =
@@ -45,10 +37,10 @@ handleIO ops r =
         Just k  -> k v f >>= handleIO ops
         Nothing -> return $ Impure op v f
 
--- Compiles, evaluates under the given operations and strictly renders "value : type".
-runIO :: OpTable -> String -> IO (Either String String)
-runIO ops src =
-  case compile src of
+-- Elaborates, evaluates under the given operations and strictly renders "value : type".
+interpret :: OpTable -> String -> IO (Either String String)
+interpret ops src =
+  case elaborate src of
     Left err       -> return (Left err)
     Right (ast, t) -> do
       result <- handleIO ops (eval initialEnv ast)

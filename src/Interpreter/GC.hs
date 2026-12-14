@@ -1,14 +1,14 @@
 {-# LANGUAGE LambdaCase #-}
 
-module GC (collect) where
+module Interpreter.GC (collect) where
 
 import Data.Monoid (Any(..))
 import qualified Data.Map as Map
 import qualified Data.Set as Set
 
-import Syntax
-import qualified Runtime.Value as R
-import Runtime.Value (Env(..))
+import Syntax.Core
+import qualified Interpreter.Value as R
+import Interpreter.Value (Env(..))
 
 type Live  = Set.Set R.Name
 type Sweep a = (Any, a)

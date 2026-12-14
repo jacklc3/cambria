@@ -17,17 +17,20 @@ common interpreter
   default-language: Haskell2010
 
   other-modules:
-    Types
-    Syntax
+    Syntax.Types
+    Syntax.Ground
+    Syntax.Core
+    Syntax.Sugared
     Primitives
-    Semantics
-    GC
-    Runtime
-    Runtime.Value
+    Elaborate
+    Interpreter.Value
+    Interpreter.Semantics
+    Interpreter.GC
+    Interpreter.Primitives
+    Interpreter.Runtime
     Parsing.Token
     Parsing.Parser
     Parsing.Lexer
-    Parsing.SugaredSyntax
     Parsing.Desugar
     Inference.Monad
     Inference.Infer

@@ -5,7 +5,7 @@ import Control.Monad.Except (throwError)
 import qualified Data.Map as Map
 import qualified Data.Set as Set
 
-import Types
+import Syntax.Types
 
 import Inference.Monad
 import Inference.Effects (addEffectOps)

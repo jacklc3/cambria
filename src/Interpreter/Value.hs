@@ -1,10 +1,10 @@
-module Runtime.Value where
+module Interpreter.Value where
 
 import Data.List (intercalate)
 import qualified Data.Map as Map
 import Data.Unique (Unique, hashUnique)
 
-import Syntax (Ground(..), Ident, Computation, Handler, showGround)
+import Syntax.Core (Ground(..), Ident, Computation, Handler, showGround)
 
 type Name  = Unique
 newtype Env = Env (Map.Map Ident Value)

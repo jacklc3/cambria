@@ -1,7 +1,7 @@
-module Parsing.SugaredSyntax where
+module Syntax.Sugared where
 
-import Types (Ident, Op, Arity, ValueType, CompType)
-import Syntax (Side(..))
+import Syntax.Types (Ident, Op, Arity, ValueType, CompType)
+import Syntax.Core (Side(..))
 
 -- cases take any pattern; binding positions only the irrefutable subset
 data Pattern

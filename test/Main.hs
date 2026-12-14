@@ -5,14 +5,16 @@ import Control.Monad (filterM, unless)
 import Data.Function (on)
 import Data.List (groupBy, intercalate, isInfixOf, sort, stripPrefix)
 import Data.Maybe (mapMaybe)
+import qualified Data.Map as Map
 import System.Directory (doesDirectoryExist, listDirectory)
 import System.Exit (exitFailure, exitSuccess)
 import System.FilePath
   ((</>), dropExtension, makeRelative, takeDirectory, takeExtension)
 
-import Primitives (initialEnv)
-import Runtime (compile)
-import Semantics (eval)
+import Primitives (primitives)
+import Interpreter.Primitives (initialEnv, implementations)
+import Elaborate (elaborate)
+import Interpreter.Semantics (eval)
 
 casesDir, examplesDir :: FilePath
 casesDir    = "test/cases"
@@ -35,7 +37,7 @@ type Run = Either String (String, String)
 
 run :: String -> Run
 run src = do
-  (ast, t) <- compile src
+  (ast, t) <- elaborate src
   return (show t, show (eval initialEnv ast))
 
 findCases :: FilePath -> IO [FilePath]
@@ -100,6 +102,15 @@ judge forced src = case parseDirectives src <> forced of
     []    -> Pass
     fails -> Fail (intercalate "\n  " fails)
 
+-- The type schemes and the implementations of the primitives must name the same primitives.
+primitiveKeys :: (FilePath, Outcome)
+primitiveKeys = (casesDir </> "primitives" </> "same-keys", outcome)
+  where
+    unmatched = Map.keys (primitives Map.\\ implementations) ++ Map.keys (implementations Map.\\ primitives)
+    outcome
+      | null unmatched = Pass
+      | otherwise      = Fail $ "Primitives without both a scheme and an implementation: " ++ unwords unmatched
+
 judgeIO :: [Expectation] -> FilePath -> IO (FilePath, Outcome)
 judgeIO forced path = do
   src <- readFile path
@@ -115,8 +126,8 @@ main = do
       exitFailure) [casesDir, examplesDir]
   cases    <- findCases casesDir
   examples <- findCases examplesDir
-  results  <- (++) <$> mapM (judgeIO []) cases
-                   <*> mapM (judgeIO [Runs]) examples
+  results  <- (primitiveKeys :) <$> ((++) <$> mapM (judgeIO []) cases
+                                         <*> mapM (judgeIO [Runs]) examples)
   mapM_ printGroup (groupBy ((==) `on` testGroup . fst) results)
   let passed = length [() | (_, Pass) <- results]
       total  = length results

@@ -4,8 +4,8 @@ import Control.Monad.State (gets, modify)
 import qualified Data.Map as Map
 import qualified Data.Set as Set
 
-import Types
-import Syntax
+import Syntax.Types
+import Syntax.Core
   ( Value(..), Computation(..), Handler(..)
   , RetClause(..), OpClause(..), FinClause(..) )
 import Inference.Monad

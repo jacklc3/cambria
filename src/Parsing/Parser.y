@@ -7,9 +7,9 @@ import qualified Data.Map as Map
 
 import Parsing.Token
 import Parsing.Lexer
-import Parsing.SugaredSyntax
-import Types (Ident, Op, Arity(Arity), ValueType(..), CompType(..), EffectsType(..))
-import Syntax (Side(..))
+import Syntax.Sugared
+import Syntax.Types (Ident, Op, Arity(Arity), ValueType(..), CompType(..), EffectsType(..))
+import Syntax.Core (Side(..))
 
 import Control.Monad.Except
 }

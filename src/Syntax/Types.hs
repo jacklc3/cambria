@@ -1,4 +1,4 @@
-module Types where
+module Syntax.Types where
 
 import Data.List (intercalate)
 import qualified Data.Map as Map

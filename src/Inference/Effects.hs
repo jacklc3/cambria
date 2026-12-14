@@ -2,7 +2,7 @@ module Inference.Effects where
 
 import qualified Data.Map as Map
 
-import Types
+import Syntax.Types
 
 effectOps :: EffectsType -> Map.Map Op Arity
 effectOps (Closed m) = m

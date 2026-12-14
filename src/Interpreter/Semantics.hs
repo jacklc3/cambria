@@ -1,10 +1,10 @@
 {-# LANGUAGE LambdaCase #-}
 
-module Semantics where
+module Interpreter.Semantics where
 
-import Syntax
-import qualified Runtime.Value as R
-import Runtime.Value (Env(..))
+import Syntax.Core
+import qualified Interpreter.Value as R
+import Interpreter.Value (Env(..))
 import qualified Data.Map as Map
 
 find :: Ident -> Env -> R.Value

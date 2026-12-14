@@ -4,8 +4,8 @@ module Parsing.Desugar (
   desugar
 ) where
 
-import Syntax
-import Parsing.SugaredSyntax
+import Syntax.Core
+import Syntax.Sugared
 
 import qualified Data.Map as Map
 import Control.Monad (foldM, unless, when)
