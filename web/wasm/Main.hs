@@ -8,7 +8,9 @@ import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import GHC.Wasm.Prim
 
 import Runtime (OpTable, runIO, opHandlers)
-import Syntax
+import Runtime.Value
+import Semantics (resume)
+import Syntax (Ground(..))
 
 foreign export javascript "runCambria"
   runCambria :: JSString -> IO JSVal
@@ -38,6 +40,6 @@ message = takeWhile (/= '\n') . show
 -- Shadows print and read: print collects into the buffer, and read has no console.
 playgroundOps :: IORef [String] -> OpTable
 playgroundOps ref =
-  [ ("print", \(VString s) k -> modifyIORef' ref (s :) >> return (CApp k VUnit))
-  , ("read",  \_           _ -> throwIO (ErrorCall "!read is not supported in the playground"))
+  [ ("print", \(VGround (GString s)) k -> modifyIORef' ref (s :) >> return (resume k (VGround GUnit)))
+  , ("read",  \_                     _ -> throwIO (ErrorCall "!read is not supported in the playground"))
   ] ++ opHandlers

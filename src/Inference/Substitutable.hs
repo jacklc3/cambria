@@ -95,8 +95,7 @@ instance Substitutable Scheme where
   free k (Forall _ _ t)               = free k t
 
 instance Substitutable Value where
-  apply s (VPair v1 v2)    = VPair (apply s v1) (apply s v2)
-  apply s (VEither side v) = VEither side (apply s v)
+  apply s (VGround g)      = VGround (fmap (apply s) g)
   apply s (VHandler h)     = VHandler (apply s h)
   apply s (VFun x c)       = VFun x (apply s c)
   apply s (VRec f x c)     = VRec f x (apply s c)

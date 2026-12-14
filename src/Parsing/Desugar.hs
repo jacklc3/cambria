@@ -120,18 +120,18 @@ desugarComp = \case
 desugarExpr :: SugaredExpr -> Desugar (Computation -> Computation, Value)
 desugarExpr = \case
   SEVar x    -> return (id, VVar x)
-  SEUnit     -> return (id, VUnit)
-  SEBool b   -> return (id, VBool b)
-  SEInt i    -> return (id, VInt i)
-  SEDouble n -> return (id, VDouble n)
-  SEString s -> return (id, VString s)
+  SEUnit     -> return (id, VGround GUnit)
+  SEBool b   -> return (id, VGround (GBool b))
+  SEInt i    -> return (id, VGround (GInt i))
+  SEDouble n -> return (id, VGround (GDouble n))
+  SEString s -> return (id, VGround (GString s))
   SEPair e1 e2 -> do
     (k1, v1) <- desugarExpr e1
     (k2, v2) <- desugarExpr e2
-    return (k1 . k2, VPair v1 v2)
+    return (k1 . k2, VGround (GPair v1 v2))
   SEEither s e -> do
     (k, v) <- desugarExpr e
-    return (k, VEither s v)
+    return (k, VGround (GEither s v))
   SEHandler cs -> do
     handler <- desugarHandler cs
     return (id, VHandler handler)
@@ -173,17 +173,17 @@ desugarOpChain e chain = fst <$> climb 0 e chain
         climb minPrec (apply bop lhs rhs') rest''
 
 desugarCases :: Ident -> [(Pattern, SugaredComp)] -> Desugar Computation
-desugarCases x [] = return $ call "_matchfail" VUnit
+desugarCases x [] = return $ call "_matchfail" (VGround GUnit)
 desugarCases x ((p, s) : rest)
   | irrefutable p = do
       unless (null rest) $ throwError "Unreachable cases after an irrefutable pattern"
       c <- desugarComp s
-      desugarCase x p c (call "_matchfail" VUnit)
+      desugarCase x p c (call "_matchfail" (VGround GUnit))
   | otherwise = do
       onFail <- desugarCases x rest
       c <- desugarComp s
       tmp <- fresh
-      c' <- desugarCase x p c (call tmp VUnit)
+      c' <- desugarCase x p c (call tmp (VGround GUnit))
       return $ CDo tmp (CReturn (VFun "_" onFail)) c'
 
 desugarCase :: Ident -> Pattern -> Computation -> Computation -> Desugar Computation
@@ -191,10 +191,10 @@ desugarCase x p onMatch onFail = case p of
   PVar y         -> return $ CDo y (CReturn (VVar x)) onMatch
   PWild          -> return onMatch
   PUnit          -> return $ CDo "_" (CReturn (VAnnot (VVar x) TUnit)) onMatch
-  PInt i         -> eq (VInt i)
-  PDouble d      -> eq (VDouble d)
-  PBool b        -> eq (VBool b)
-  PString t      -> eq (VString t)
+  PInt i         -> eq (VGround (GInt i))
+  PDouble d      -> eq (VGround (GDouble d))
+  PBool b        -> eq (VGround (GBool b))
+  PString t      -> eq (VGround (GString t))
   PPair p1 p2    -> do
     tmp1 <- fresh
     tmp2 <- fresh
@@ -213,7 +213,7 @@ desugarCase x p onMatch onFail = case p of
   where
     eq lit = do
       tmp <- fresh
-      return $ CDo tmp (call "_eq" (VPair (VVar x) lit)) (CIf (VVar tmp) onMatch onFail)
+      return $ CDo tmp (call "_eq" (VGround (GPair (VVar x) lit))) (CIf (VVar tmp) onMatch onFail)
     uncons q = do
       tmp <- fresh
       c <- desugarCase tmp q onMatch onFail

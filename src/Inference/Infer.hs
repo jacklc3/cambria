@@ -147,24 +147,24 @@ inferComp = \case
 inferValue :: Value -> Infer ValueType
 inferValue = \case
   VVar x    -> lookupVariable x
-  VInt _    -> return TInt
-  VBool _   -> return TBool
-  VString _ -> return TString
-  VDouble _ -> return TDouble
-  VUnit     -> return TUnit
-  VName _ -> return TName
-  VPair v1 v2 -> do
-    t1 <- inferValue v1
-    t2 <- inferValue v2
-    applySubst (TPair t1 t2)
-  VEither L v1 -> do
-    t1 <- inferValue v1
-    t2 <- fresh
-    return $ TEither t1 t2
-  VEither R v2 -> do
-    t1 <- fresh
-    t2 <- inferValue v2
-    return $ TEither t1 t2
+  VGround g -> case g of
+    GInt _    -> return TInt
+    GBool _   -> return TBool
+    GString _ -> return TString
+    GDouble _ -> return TDouble
+    GUnit     -> return TUnit
+    GPair v1 v2 -> do
+      t1 <- inferValue v1
+      t2 <- inferValue v2
+      applySubst (TPair t1 t2)
+    GEither L v1 -> do
+      t1 <- inferValue v1
+      t2 <- fresh
+      return $ TEither t1 t2
+    GEither R v2 -> do
+      t1 <- fresh
+      t2 <- inferValue v2
+      return $ TEither t1 t2
   VFun x c -> do
     t1 <- fresh
     t2 <- extendVariable x (Forall mempty mempty t1) (inferComp c)
@@ -201,8 +201,6 @@ inferValue = \case
         unify (effects finOut) (effects opsOut)
         applySubst finOut
     applySubst (THandler (TComp hInVal eIn) finOut)
-  VPrimitive _ -> throwError "Cannot typecheck runtime primitive"
-  VFunClosure _ _ _ -> throwError "Cannot typecheck runtime closure"
   VAnnot v t -> do
     t' <- inferValue v
     unify t' t

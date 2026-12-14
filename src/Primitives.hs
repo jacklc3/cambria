@@ -4,7 +4,8 @@ import qualified Data.Map as Map
 import qualified Data.Set as Set
 import Data.Unique (hashUnique)
 
-import Syntax
+import Syntax hiding (Value(..))
+import Runtime.Value
 
 data Primitive = Primitive {
   primScheme :: Scheme,
@@ -13,52 +14,52 @@ data Primitive = Primitive {
 
 primitives :: Map.Map Ident Primitive
 primitives = Map.fromList
-  [ prim "+"      []        (TPair TInt TInt)   TInt    $ \(VPair (VInt x) (VInt y)) -> VInt (x + y)
-  , prim "-"      []        (TPair TInt TInt)   TInt    $ \(VPair (VInt x) (VInt y)) -> VInt (x - y)
-  , prim "*"      []        (TPair TInt TInt)   TInt    $ \(VPair (VInt x) (VInt y)) -> VInt (x * y)
-  , prim "max"    []        (TPair TInt TInt)   TInt    $ \(VPair (VInt x) (VInt y)) -> VInt (max x y)
+  [ prim "+"      []        (TPair TInt TInt)   TInt    $ ints $ \x y -> int (x + y)
+  , prim "-"      []        (TPair TInt TInt)   TInt    $ ints $ \x y -> int (x - y)
+  , prim "*"      []        (TPair TInt TInt)   TInt    $ ints $ \x y -> int (x * y)
+  , prim "max"    []        (TPair TInt TInt)   TInt    $ ints $ \x y -> int (max x y)
   , prim "/"      []        (TPair TInt TInt)   TDouble
-      $ \(VPair (VInt x) (VInt y)) -> VDouble (fromIntegral x / fromIntegral y)
+      $ ints $ \x y -> VGround (GDouble (fromIntegral x / fromIntegral y))
   , prim "++"     []        (TPair TString TString) TString
-      $ \(VPair (VString x) (VString y)) -> VString (x ++ y)
-  , prim "<"      []        (TPair TInt TInt)   TBool   $ \(VPair (VInt x) (VInt y)) -> VBool (x < y)
-  , prim ">"      []        (TPair TInt TInt)   TBool   $ \(VPair (VInt x) (VInt y)) -> VBool (x > y)
-  , prim "<="     []        (TPair TInt TInt)   TBool   $ \(VPair (VInt x) (VInt y)) -> VBool (x <= y)
-  , prim ">="     []        (TPair TInt TInt)   TBool   $ \(VPair (VInt x) (VInt y)) -> VBool (x >= y)
-  , prim "&&"     []        (TPair TBool TBool) TBool   $ \(VPair (VBool x) (VBool y)) -> VBool (x && y)
-  , prim "||"     []        (TPair TBool TBool) TBool   $ \(VPair (VBool x) (VBool y)) -> VBool (x || y)
-  , prim "=="     ["a"]     (TPair ta ta)       TBool   $ \(VPair x y) -> VBool (x == y)
-  , prim "/="     ["a"]     (TPair ta ta)       TBool   $ \(VPair x y) -> VBool (x /= y)
-  , prim "hash"   []        TName               TString $ \(VName a) -> VString $ show $ hashUnique a
-  , prim "fst"    ["a","b"] (TPair ta tb)       ta      $ \(VPair x _) -> x
-  , prim "snd"    ["a","b"] (TPair ta tb)       tb      $ \(VPair _ x) -> x
+      $ \(VGround (GPair (VGround (GString x)) (VGround (GString y)))) -> VGround (GString (x ++ y))
+  , prim "<"      []        (TPair TInt TInt)   TBool   $ ints $ \x y -> bool (x < y)
+  , prim ">"      []        (TPair TInt TInt)   TBool   $ ints $ \x y -> bool (x > y)
+  , prim "<="     []        (TPair TInt TInt)   TBool   $ ints $ \x y -> bool (x <= y)
+  , prim ">="     []        (TPair TInt TInt)   TBool   $ ints $ \x y -> bool (x >= y)
+  , prim "&&"     []        (TPair TBool TBool) TBool   $ bools $ \x y -> bool (x && y)
+  , prim "||"     []        (TPair TBool TBool) TBool   $ bools $ \x y -> bool (x || y)
+  , prim "=="     ["a"]     (TPair ta ta)       TBool   $ \(VGround (GPair x y)) -> bool (x == y)
+  , prim "/="     ["a"]     (TPair ta ta)       TBool   $ \(VGround (GPair x y)) -> bool (x /= y)
+  , prim "hash"   []        TName               TString $ \(VName a) -> VGround $ GString $ show $ hashUnique a
+  , prim "fst"    ["a","b"] (TPair ta tb)       ta      $ \(VGround (GPair x _)) -> x
+  , prim "snd"    ["a","b"] (TPair ta tb)       tb      $ \(VGround (GPair _ x)) -> x
   , prim "insert" ["k","v"] (TPair (TPair tk tv) (TMap tk tv)) (TMap tk tv)
-      $ \(VPair (VPair k v) (VMap m)) -> VMap ((k, v) : filter (\(k', _) -> k' /= k) m)
+      $ \(VGround (GPair (VGround (GPair k v)) (VMap m))) -> VMap ((k, v) : filter (\(k', _) -> k' /= k) m)
   , prim "remove" ["k","v"] (TPair tk (TMap tk tv)) (TMap tk tv)
-      $ \(VPair k (VMap m)) -> VMap (filter (\(k', _) -> k' /= k) m)
+      $ \(VGround (GPair k (VMap m))) -> VMap (filter (\(k', _) -> k' /= k) m)
   , prim "lookup" ["k","v"] (TPair tk (TMap tk tv)) tv
-      $ \(VPair k (VMap m)) -> case Prelude.lookup k m of
+      $ \(VGround (GPair k (VMap m))) -> case Prelude.lookup k m of
           Just v  -> v
           Nothing -> error $ "Key not found in map: " ++ show k
   , prim "member" ["k","v"] (TPair tk (TMap tk tv)) TBool
-      $ \(VPair k (VMap m)) -> VBool (any (\(k', _) -> k' == k) m)
+      $ \(VGround (GPair k (VMap m))) -> bool (any (\(k', _) -> k' == k) m)
   , prim "winsert" ["v"]    (TPair (TPair TName tv) (TWeak tv)) (TWeak tv)
-      $ \(VPair (VPair (VName a) v) (VWeak m)) -> VWeak (Map.insert a v m)
+      $ \(VGround (GPair (VGround (GPair (VName a) v)) (VWeak m))) -> VWeak (Map.insert a v m)
   , prim "wremove" ["v"]    (TPair TName (TWeak tv)) (TWeak tv)
-      $ \(VPair (VName a) (VWeak m)) -> VWeak (Map.delete a m)
+      $ \(VGround (GPair (VName a) (VWeak m))) -> VWeak (Map.delete a m)
   , prim "wlookup" ["v"]    (TPair TName (TWeak tv)) tv
-      $ \(VPair (VName a) (VWeak m)) -> case Map.lookup a m of
+      $ \(VGround (GPair (VName a) (VWeak m))) -> case Map.lookup a m of
           Just v  -> v
           Nothing -> error $ "Entry not found in weak map: " ++ show (VName a)
   , prim "wmember" ["v"]    (TPair TName (TWeak tv)) TBool
-      $ \(VPair (VName a) (VWeak m)) -> VBool (Map.member a m)
+      $ \(VGround (GPair (VName a) (VWeak m))) -> bool (Map.member a m)
   , prim "::"     ["a"]     (TPair ta (TList ta)) (TList ta)
-      $ \(VPair x (VList xs)) -> VList (x : xs)
-  , prim "null"   ["a"]     (TList ta)          TBool   $ \(VList xs) -> VBool (null xs)
+      $ \(VGround (GPair x (VList xs))) -> VList (x : xs)
+  , prim "null"   ["a"]     (TList ta)          TBool   $ \(VList xs) -> bool (null xs)
   , prim "_uncons" ["a"]    (TList ta) (TEither TUnit (TPair ta (TList ta)))
       $ \(VList xs') -> case xs' of
-          []     -> VEither L VUnit
-          (x:xs) -> VEither R (VPair x (VList xs))
+          []     -> VGround (GEither L (VGround GUnit))
+          (x:xs) -> VGround (GEither R (VGround (GPair x (VList xs))))
   , prim "absurd" ["a"]     TVoid               ta
       $ \_ -> error "absurd: applied to a value of type Void"
   , prim "_matchfail" ["a"] TUnit               ta
@@ -72,8 +73,12 @@ primitives = Map.fromList
     tb = TVar "b"
     tk = TVar "k"
     tv = TVar "v"
+    int  = VGround . GInt
+    bool = VGround . GBool
+    ints  f (VGround (GPair (VGround (GInt x)) (VGround (GInt y))))   = f x y
+    bools f (VGround (GPair (VGround (GBool x)) (VGround (GBool y)))) = f x y
     prim name vs t1 t2 f =
-      (name, Primitive (mkPrimScheme vs t1 t2) (VPrimitive (\v -> CReturn $! f v)))
+      (name, Primitive (mkPrimScheme vs t1 t2) (VPrim f))
 
 mkPrimScheme :: [Ident] -> ValueType -> ValueType -> Scheme
 mkPrimScheme vs t1 t2 =

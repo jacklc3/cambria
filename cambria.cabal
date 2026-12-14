@@ -23,6 +23,7 @@ common interpreter
     Semantics
     GC
     Runtime
+    Runtime.Value
     Parsing.Token
     Parsing.Parser
     Parsing.Lexer
