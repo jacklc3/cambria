@@ -1,8 +1,7 @@
 name: CI
 
-# Builds the interpreter and the compiler and runs the test suites: cambria-test
-# covers test/cases and every programme in examples/, and cambria-diff runs
-# them all through both back ends and compares the output.
+# Builds the interpreter and runs the test suite, which covers test/cases and
+# every programme in examples/.
 
 on:
   push:
@@ -35,7 +34,6 @@ jobs:
       # paper/ is a submodule on a private remote, so leave submodules off.
       - uses: actions/checkout@v7
 
-      # The compiler's backend. The differential suite runs it.
       - name: Install Chez Scheme
         run: |
           sudo apt-get update -qq

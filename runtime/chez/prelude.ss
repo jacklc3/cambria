@@ -1,21 +1,3 @@
-;; Cambria runtime prelude for Chez Scheme.
-;;
-;; cambria-chez prepends this file to every generated program. At M0 it holds
-;; the runtime value representation, rendering that matches Haskell's Show for
-;; Interpreter.Value.Value and Interpreter.Semantics.Result, and the random
-;; source shared with the interpreter in differential mode.
-;;
-;; Runtime values:
-;;   Int        exact integer          Double     flonum
-;;   Bool       #t / #f                Str        string
-;;   ()         cb-unit                (a, b)     cb-pair
-;;   inl / inr  cb-inl / cb-inr        list       cb-list (Scheme list inside)
-;;   map        cb-map (association list, insertion order)
-;;   weak map   cb-weak (association list from names)
-;;   name       cb-name (integer id, as hashUnique numbers them)
-;;   closure    Scheme procedure       primitive  cb-prim
-;;   continuation cb-cont              handler    cb-handler (with its Show text)
-
 (define-record-type cb-unit-rec)
 (define cb-unit (make-cb-unit-rec))
 (define-record-type cb-pair (fields fst snd))
@@ -32,13 +14,10 @@
 (define-record-type cb-pure (fields value))
 (define-record-type cb-impure (fields op value k))
 
-;; Names are numbered from 1 in order of creation, like Data.Unique.
 (define cb-name-counter 0)
 (define (cb-fresh-name)
   (set! cb-name-counter (+ cb-name-counter 1))
   (make-cb-name cb-name-counter))
-
-;; Rendering
 
 (define (cb-join sep strs)
   (if (null? strs)
@@ -82,10 +61,6 @@
      (string-append "Impure: !" (cb-impure-op r) " " (cb-show (cb-impure-value r)))]
     [else (error 'cb-show-result "not a result" r)]))
 
-;; Doubles follow GHC's show: the shortest digits that read back to the same
-;; number, written as 0.1 <= x < 10^7 in fixed notation and otherwise as
-;; d.ddde<n>.
-
 (define (cb-string-index s c)
   (let loop ([i 0])
     (cond
@@ -93,9 +68,7 @@
       [(char=? (string-ref s i) c) i]
       [else (loop (+ i 1))])))
 
-;; Returns the digit string ds and exponent e with x = 0.ds * 10^e, for
-;; positive finite x. Chez prints the shortest round-tripping digits, with a
-;; |precision suffix on subnormals that is dropped here.
+;; Chez marks subnormals with a |precision suffix.
 (define (cb-float-digits x)
   (let* ([printed (number->string x)]
          [s (substring printed 0 (or (cb-string-index printed #\|) (string-length printed)))]
@@ -138,8 +111,6 @@
                [(<= n e) (string-append ds (make-string (- e n) #\0) ".0")]
                [else (string-append (substring ds 0 e) "." (substring ds e n))]))))]))
 
-;; Strings follow GHC's show for String.
-
 (define cb-ascii-names
   '#("NUL" "SOH" "STX" "ETX" "EOT" "ENQ" "ACK" "a" "b" "t" "n" "v" "f" "r" "SO" "SI"
      "DLE" "DC1" "DC2" "DC3" "DC4" "NAK" "SYN" "ETB" "CAN" "EM" "SUB" "ESC"
@@ -167,10 +138,6 @@
                   [(= n 14) (if (and next (char=? next #\H)) "\\SO\\&" "\\SO")]
                   [else (string-append "\\" (vector-ref cb-ascii-names n))])])
           (loop (cdr cs) (cons piece acc))))))
-
-;; Random source. With --random-tape FILE on the command line, draws come from
-;; the doubles in FILE, one per line, cycling at the end, exactly as
-;; `cambria --random-tape FILE` draws them. Otherwise they are pseudo-random.
 
 (define (cb-read-tape file)
   (call-with-input-file file

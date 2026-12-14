@@ -11,8 +11,6 @@ if [ "$(id -u)" -ne 0 ]; then
   SUDO="sudo"
 fi
 
-# Chez Scheme is the compiler's backend; Debian and Ubuntu install it as
-# chezscheme, with scheme as an alternative name.
 if ! command -v cabal >/dev/null 2>&1 \
    || ! command -v ghc   >/dev/null 2>&1 \
    || ! command -v alex  >/dev/null 2>&1 \

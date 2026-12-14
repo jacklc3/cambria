@@ -1,12 +1,4 @@
 #!/bin/bash
-# Times the interpreter on every example and prints a Markdown table.
-#
-# Each example runs RUNS times (default 15) as `cambria --random-tape`, so the
-# random operations draw the same values as in the differential harness and
-# every run does the same work. Times are wall-clock milliseconds for the whole
-# process, start-up included; the "empty" row is a trivial programme and shows
-# the start-up cost alone. The heap is capped with +RTS -M8g.
-#
 # Usage: bench/interpreter-baseline.sh [RUNS] > bench/interpreter-baseline.md
 
 set -euo pipefail

@@ -1,25 +1,5 @@
 {-# LANGUAGE LambdaCase #-}
 
--- Differential test harness.
---
--- Runs every file in test/cases and examples through the interpreter
--- (`cambria`) and the compiler (`cambria-chez`), each as a fresh process with
--- the same recorded random tape, and compares what they print. A file has one
--- of these statuses:
---
---   match               both print the same output and agree on success
---   rejected            the shared front end rejects it, with the same message on both sides
---   not yet compiled    the compiler cannot compile it yet
---   MISMATCH            the outputs differ
---   ERROR               a side crashed in a way the harness cannot compare, or timed out
---
--- It also checks that the Chez prelude renders runtime values exactly as
--- `Show` does for Interpreter.Value.Value and Interpreter.Semantics.Result.
---
--- The suite fails on any MISMATCH or ERROR.
---
--- Usage: cambria-diff [file.cba ...]   (no arguments: every case and example)
-
 module Main where
 
 import Control.Exception (SomeException, try)
@@ -48,11 +28,9 @@ casesDir    = "test/cases"
 examplesDir = "examples"
 tapeFile    = "test/random-tape.txt"
 
--- Wall-clock limit for one side of one file, in seconds.
 timeLimit :: Int
 timeLimit = 300
 
--- The interpreter's heap is capped so a runaway programme cannot eat the machine.
 interpreterRts :: [String]
 interpreterRts = ["+RTS", "-M8g", "-RTS"]
 
@@ -85,7 +63,6 @@ failing = \case
 
 type Outcome = Either String (ExitCode, String, String)
 
--- Both sides read UTF-8 sources, whatever the locale the suite runs under.
 runSide :: FilePath -> [String] -> IO Outcome
 runSide exe args = do
   environment <- getEnvironment
@@ -150,9 +127,6 @@ printGroup grp@((p, _) : _) = do
     maybe (return ()) putStrLn (detail s)) grp
   putStrLn ""
 
--- Rendering check ------------------------------------------------------------
-
--- A Scheme expression that builds the prelude's representation of a value.
 schemeValue :: Value -> String
 schemeValue = \case
   VGround g -> case g of
@@ -250,8 +224,6 @@ renderCheck draws = findChez >>= \case
             [ "  Haskell: " ++ h ++ "\n  Chez:    " ++ c
             | (h, c) <- zip shows' (lines o ++ repeat "<missing>"), h /= c ]
       Right r -> Error (describe r)
-
--- Main -----------------------------------------------------------------------
 
 main :: IO ()
 main = do

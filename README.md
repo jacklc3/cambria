@@ -163,25 +163,14 @@ Run the test cases in [test/cases/](test/cases/) and examples in
 cabal test
 ```
 
-This runs two suites. `cambria-test` checks the directives in each test case.
-`cambria-diff` is the differential harness for the compiler: it runs every
-case and example through both the interpreter (`cambria`) and the compiler
-(`cambria-chez`, which targets [Chez Scheme](https://cisco.github.io/ChezScheme/)),
-with the random operations drawing from the recorded sequence in
-[test/random-tape.txt](test/random-tape.txt), and checks the outputs are
-identical. It needs Chez Scheme on the `PATH` as `scheme` or `chezscheme`, or
-named by `CHEZ`. To run it alone, or on chosen files:
-
-```bash
-cabal test cambria-diff --test-show-details=direct
-```
+This runs two suites: `cambria-test` checks the directives in each case, and
+`cambria-diff` runs every case and example through both the interpreter and
+the compiler (`cambria-chez`) and checks their outputs are identical. Random
+operations draw from [test/random-tape.txt](test/random-tape.txt) on both
+sides. `cambria-diff` needs [Chez Scheme](https://cisco.github.io/ChezScheme/)
+as `scheme` or `chezscheme` on the `PATH`, or named by `CHEZ`. To run it on
+chosen files:
 
 ```bash
 cabal test cambria-diff --test-show-details=direct --test-options="examples/jumps_sum.cba"
-```
-
-The compiler on its own:
-
-```bash
-cabal run cambria-chez -- [--emit out.ss] [--random-tape test/random-tape.txt] <path_to_file>
 ```
