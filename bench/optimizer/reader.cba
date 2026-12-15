@@ -1,0 +1,6 @@
+-- A loop of tail-resumptive !ask operations under a reader handler installed around its call.
+let size = 3000000 in
+let rec loop (i, acc) =
+  if i == 0 then return acc
+  else do x <- !ask () in loop (i - 1, acc + x) in
+with handler { ask _ k -> k 1 } handle loop (size, 0)

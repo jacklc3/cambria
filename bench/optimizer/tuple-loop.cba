@@ -1,0 +1,6 @@
+-- A pure loop over a pair, so every step destructures its argument and builds the next.
+let size = 10000000 in
+let rec loop (i, acc) =
+  if i == 0 then return acc
+  else loop (i - 1, acc + i * i) in
+loop (size, 0)

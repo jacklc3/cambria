@@ -1,0 +1,9 @@
+-- !tick is handled by a clause that asks an outer reader handler, the shape of an interpreter's
+-- environment lookup: the clause's !ask is in the scope of the reader's handle.
+let size = 3000000 in
+let rec loop (i, acc) =
+  if i == 0 then return acc
+  else do x <- !tick () in loop (i - 1, acc + x) in
+with handler { ask _ k -> k 2 } handle
+with handler { tick _ k -> do x <- !ask () in k (x + 1) } handle
+loop (size, 0)

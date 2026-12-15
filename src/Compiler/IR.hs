@@ -17,6 +17,7 @@ import qualified Syntax.Core as Core
 data Value
   = Lit (Ground Value)
   | Var Ident
+  | Prim Ident
   | Fun Ident Comp
   | Rec Ident Ident Comp
   | Handler Handler
@@ -142,7 +143,9 @@ typeOf = valueAnnotation
 value :: Scope -> Value' Core.Typed -> Value
 value sc v = case v of
   VGround _ g -> Lit (fmap (value sc) g)
-  VVar _ x    -> Var x
+  VVar _ x
+    | x `Set.member` bound sc -> Var x
+    | otherwise               -> Prim x
   VFun _ x c  -> Fun x (comp (bind x (argType v) (enter sc)) c)
   -- The recursive variable is left out of rows: it denotes this function, whose row is the body's.
   VRec _ f x c ->
@@ -274,6 +277,7 @@ operations (Comp _ s) = case s of
     valueOps = \case
       Lit g       -> foldMap valueOps g
       Var _       -> mempty
+      Prim _      -> mempty
       Fun _ c     -> operations c
       Rec _ _ c   -> operations c
       Handler h   -> Set.fromList (map op (opClauses h))

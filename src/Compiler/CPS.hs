@@ -47,11 +47,33 @@ direct ix c@(Comp d s)
       Do x c1 c2    -> let1 [(var x, direct ix c1)] (direct ix c2)
       If v c1 c2    -> List [Atom "if", value ix v, direct ix c1, direct ix c2]
       Case v x1 c1 x2 c2 -> caseOf ix v x1 (direct ix c1) x2 (direct ix c2)
-      App f v       -> List [value ix f, value ix v]
+      App f v       -> apply ix f v
       Handle h c'   ->
         let1 [(mk, call "cb-install" [value ix h, Atom "cb-id", Atom "cb-pure-mk"]), (k, Atom "cb-return")]
              (comp ix c')
       Perform {}    -> let1 [(k, Atom "cb-id"), (mk, Atom "cb-pure-mk")] (comp ix c { isDirect = False })
+
+-- A primitive with an implementation in the prelude calls it, without building the argument pair.
+apply :: Indices -> Value -> Value -> SExpr
+apply ix f v = case f of
+  Prim p | Just (arity, impl) <- Map.lookup (Map.findWithDefault p p aliases) implementations ->
+    case (arity, v) of
+      (1, _)               -> call impl [value ix v]
+      (_, Lit (GPair a b)) -> call impl [value ix a, value ix b]
+      _ -> let s = Atom "s" in let1 [(s, value ix v)] (call impl [call "cb-pair-fst" [s], call "cb-pair-snd" [s]])
+  _ -> List [value ix f, value ix v]
+
+implementations :: Map.Map String (Int, String)
+implementations = Map.fromList
+  [ ("+", (2, "+")), ("-", (2, "-")), ("*", (2, "*")), ("max", (2, "max")), ("/", (2, "cb-divide"))
+  , ("++", (2, "string-append")), ("<", (2, "<")), (">", (2, ">")), ("<=", (2, "<=")), (">=", (2, ">="))
+  , ("&&", (2, "cb-and")), ("||", (2, "cb-or")), ("==", (2, "cb-equal?")), ("/=", (2, "cb-not-equal?"))
+  , ("hash", (1, "cb-hash-name")), ("fst", (1, "cb-pair-fst")), ("snd", (1, "cb-pair-snd"))
+  , ("insert", (2, "cb-insert")), ("remove", (2, "cb-map-remove")), ("lookup", (2, "cb-lookup"))
+  , ("member", (2, "cb-member")), ("winsert", (2, "cb-winsert")), ("wremove", (2, "cb-weak-remove"))
+  , ("wlookup", (2, "cb-wlookup")), ("wmember", (2, "cb-wmember")), ("::", (2, "cb-cons"))
+  , ("null", (1, "cb-null")), ("_uncons", (1, "cb-uncons")), ("absurd", (1, "cb-absurd"))
+  , ("_matchfail", (1, "cb-matchfail")) ]
 
 caseOf :: Indices -> Value -> String -> SExpr -> String -> SExpr -> SExpr
 caseOf ix v x1 e1 x2 e2 =
@@ -76,6 +98,7 @@ value :: Indices -> Value -> SExpr
 value ix = \case
   Lit g       -> ground ix g
   Var x       -> var x
+  Prim x      -> var x
   Fun x c     -> function ix (Atom "self") x c
   Rec f x c   -> function ix (var f) x c
   Handler h   -> call "make-cb-handler"

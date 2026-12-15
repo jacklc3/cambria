@@ -1,0 +1,6 @@
+-- Doubly recursive Fibonacci: pure code whose cost is primitive calls.
+let size = 32 in
+let rec fib n =
+  if n < 2 then return n
+  else fib (n - 1) + fib (n - 2) in
+fib size
