@@ -1,0 +1,6 @@
+-- Components that are functions, applied in the worker.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 9
+let rec compose (f, (g, n)) = if n == 0 then return f else compose (fun x -> do y <- g x in f y, (g, n - 1)) in
+do h <- compose (fun x -> return (x + 1), (fun x -> return (x * 2), 3)) in
+h 1

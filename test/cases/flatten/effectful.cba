@@ -1,0 +1,11 @@
+-- A split recursive function that performs operations, under a handler that resumes twice: each
+-- resumption continues the worker with its own components.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 146
+let rec count (i, a) =
+  if i == 0 then return a
+  else do b <- !choose () in count (i - 1, if b then a * 2 else a + 1) in
+with handler {
+  return x   -> return x,
+  choose _ k -> do x <- k true in do y <- k false in return (x + y)
+} handle count (4, 1)

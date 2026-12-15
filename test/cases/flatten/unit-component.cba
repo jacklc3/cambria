@@ -1,0 +1,5 @@
+-- A tuple with a unit component.
+-- @expect-type: Str!{}
+-- @expect-value: Pure: "axxx"
+let rec f ((), (n, s)) = if n == 0 then return s else f ((), (n - 1, s ++ "x")) in
+f ((), (3, "a"))

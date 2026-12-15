@@ -1,0 +1,12 @@
+-- The computations that build a tuple argument run before the call, in order.
+-- @expect-type: (((Int * Int) * (Int * Int)) * Int)!{}
+-- @expect-value: Pure: (((20, 10), (0, 40)), 12304)
+let rec loop (i, (a, b)) = if i == 0 then return (a, b) else loop (i - 1, (b, a)) in
+let next x = do _ <- !log x in return (x * 10) in
+with handler {
+  return x s -> return (x, s),
+  log x k s  -> k () (s * 10 + x)
+} from 0 handle
+do r <- loop (3, (next 1, next 2)) in
+do t <- loop (next 3, (next 0, next 4)) in
+return (r, t)

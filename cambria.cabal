@@ -74,6 +74,7 @@ common compiler
     Compiler.Scheme
     Compiler.Optimize
     Compiler.State
+    Compiler.Flatten
     Compiler.CPS
     Compiler.Compile
     Compiler.Chez

@@ -1,0 +1,13 @@
+-- A split function used as a value keeps the one-argument convention: it is passed to a higher-order
+-- function, returned in a pair, and called on pairs built elsewhere.
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (66, 72)
+let rec sum (i, a) = if i == 0 then return a else sum (i - 1, a + i) in
+let twice f x = do y <- f x in f (y, 0) in
+let mk n = return (n, 1) in
+do p <- mk 4 in
+do r <- twice sum p in
+do pr <- return (sum, r) in
+do g <- return (fst pr) in
+do s <- g (3, snd pr) in
+return (r, s)

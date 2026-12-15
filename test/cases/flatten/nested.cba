@@ -1,0 +1,8 @@
+-- A nested tuple parameter is split into all its components.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 12003
+let rec walk (q, (d, xs)) = case xs of {
+  []      -> return (q * 1000 + d),
+  y :: ys -> walk (q + y, (d + 1, ys))
+} in
+walk (0, (0, 3 :: 4 :: 5 :: []))

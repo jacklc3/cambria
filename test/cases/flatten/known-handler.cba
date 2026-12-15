@@ -1,0 +1,7 @@
+-- A split recursive function specialized on the known handler of its operation.
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (20, 50)
+let rec loop (i, a) = if i == 0 then return a else do x <- !ask () in loop (i - 1, a + x) in
+do r <- with handler { return x -> return x, ask _ k -> k 2 } handle loop (10, 0) in
+do s <- with handler { return x -> return x, ask _ k -> k 3 } handle loop (10, r) in
+return (r, s)

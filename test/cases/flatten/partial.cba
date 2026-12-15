@@ -1,0 +1,14 @@
+-- Partial destructuring: one function uses only the first component, another only the second, a
+-- third the whole of a nested component as well as projections of the other.
+-- @expect-type: (Int * ((Int * (Int * Int)) * (Int * (Int * Int))))!{}
+-- @expect-value: Pure: (54, ((1, (3, 4)), (7, (9, 10))))
+let first (a, _) = return (a * 2) in
+let second p = return (snd p + 1) in
+let mixed (a, p) = do x <- return (fst a) in return (x, p) in
+do u <- first (5, "unused") in
+do v <- first (6, true) in
+do w <- second ("unused", 10) in
+do z <- second (false, 20) in
+do m <- mixed ((1, 2), (3, 4)) in
+do n <- mixed ((7, 8), (9, 10)) in
+return (u + v + w + z, (m, n))

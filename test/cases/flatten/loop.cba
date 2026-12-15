@@ -1,0 +1,5 @@
+-- A recursive function on a pair, called with explicit tuples, calls its worker on the components.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 5050
+let rec loop (i, a) = if i == 0 then return a else loop (i - 1, a + i) in
+loop (100, 0)

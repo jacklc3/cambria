@@ -1,0 +1,10 @@
+-- A refutable match on the components of a split parameter fails as in the interpreter.
+-- @expect-type: Int!{}
+let pick p = case p of {
+  (0, y) -> return y,
+  (x, 0) -> return (x * 10)
+} in
+do a <- pick (0, 5) in
+do b <- pick (7, 0) in
+do c <- pick (3, 4) in
+return (a + b + c)

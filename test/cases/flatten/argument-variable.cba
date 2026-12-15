@@ -1,0 +1,10 @@
+-- A known call whose argument is a variable bound to a pair passes the pair's projections.
+-- @expect-type: ((Int * Int) * (Int * Int))!{}
+-- @expect-value: Pure: ((55, 89), (5, 8))
+let rec go (a, (b, c)) = if a == 0 then return (b, c) else go (a - 1, (c, b + c)) in
+let start n = return (n, (0, 1)) in
+do p <- start 10 in
+do q <- start 5 in
+do x <- go p in
+do y <- go q in
+return (x, y)

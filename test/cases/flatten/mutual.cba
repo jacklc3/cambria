@@ -1,0 +1,8 @@
+-- Mutually recursive functions on pairs, which the encoding of mutual recursion leaves unsplit.
+-- @expect-type: ((Int * Bool) * (Int * Bool))!{}
+-- @expect-value: Pure: ((10, False), (6, False))
+let rec even (n, a) = if n == 0 then return (a, true) else odd (n - 1, a + 1),
+        odd (n, a)  = if n == 0 then return (a, false) else even (n - 1, a + 2) in
+do x <- even (7, 0) in
+do y <- odd (4, 0) in
+return (x, y)

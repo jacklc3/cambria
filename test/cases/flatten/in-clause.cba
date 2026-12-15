@@ -1,0 +1,14 @@
+-- A split function defined inside a clause of a function-carrier handler, which has a native and a
+-- carrier form.
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (22, 16)
+with handler {
+  return x  -> return (fun s -> return (x, s)),
+  tick n k  -> return (fun s ->
+                 let rec add (i, a) = if i == 0 then return a else add (i - 1, a + i) in
+                 do t <- add (n, s) in k t t),
+  finally f -> f 0
+} handle
+do a <- !tick 3 in
+do b <- !tick 4 in
+return (a + b)

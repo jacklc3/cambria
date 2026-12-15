@@ -1,0 +1,12 @@
+-- A parameter used whole as well as projected is not split (both); one used only through explicit
+-- projections is (again).
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (818, 15)
+let show (a, b) = return (a + b) in
+let both p = do x <- return (fst p) in do y <- show p in return (x * 100 + y) in
+let rec again p = if fst p == 0 then return (snd p) else again (fst p - 1, snd p + 2) in
+do r <- both (3, 4) in
+do s <- both (5, 6) in
+do t <- again (3, 0) in
+do u <- again (4, 1) in
+return (r + s, t + u)

@@ -1,0 +1,9 @@
+-- Projections under a nested function become the worker's components, captured by the closure.
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (13, 32)
+let adder (a, b) = return (fun c -> return (a * b + c)) in
+do f <- adder (3, 4) in
+do g <- adder (5, 6) in
+do x <- f 1 in
+do y <- g 2 in
+return (x, y)
