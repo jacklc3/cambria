@@ -55,9 +55,7 @@ mkPrimScheme vs t1 t2 =
 -- the desugarer emits these; a leading underscore is unbindable in the surface
 aliases :: Map.Map Ident Ident
 aliases = Map.fromList
-  [ ("_fst",    "fst")
-  , ("_snd",    "snd")
-  , ("_eq",     "==")
+  [ ("_eq",     "==")
   ]
 
 inbuiltOps :: [(Op, Arity)]
