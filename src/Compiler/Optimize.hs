@@ -151,7 +151,7 @@ atomic = \case
   _ -> False
 
 -- Substitutes values bound by return when that duplicates no work, reduces calls of function values,
--- branches on known values and projections of known pairs, and reassociates sequencing. Each round
+-- branches on known values, takes known pairs apart, and reassociates sequencing. Each round
 -- counts occurrences afresh; a stale count only ever blocks a substitution.
 simplify :: Comp -> Comp
 simplify c = iterate (\c' -> simplifyWith (occurrences c') Map.empty c') c !! 3

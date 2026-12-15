@@ -10,12 +10,13 @@
 --     value fun s -> b or calls k v, which resumes with the state unchanged; k occurs nowhere else in
 --     the tail context, and in each b only as do f <- k v in f s', with f nowhere else, which resumes
 --     with state s'; s' may be computed between the two by direct computations that cannot fail or
---     diverge (returns and calls of total primitives), which are moved before the resumption;
+--     diverge (returns, product cases and calls of total primitives), which are moved before the
+--     resumption;
 --   * it has no finally clause, or a finally clause f -> f e (then the rest of the clause), or f ->
 --     return (fun s0 -> do r <- f w in rest), with f nowhere else.
--- The tail context of a computation is its spine of do bodies and if and case branches; its leaves
--- are what the spine ends in. Without a finally clause, or with the last kind, the native form is
--- only used where the handle's result is applied at once, do g <- with h handle c in g v.
+-- The tail context of a computation is its spine of do bodies, if and case branches and product case
+-- bodies; its leaves are what the spine ends in. Without a finally clause, or with the last kind, the
+-- native form is only used where the handle's result is applied at once, do g <- with h handle c in g v.
 -- Every function the carrier returns is then applied at once to the state, so running the clause
 -- with the state as an argument performs the same operations in the same order.
 module Compiler.State (natives, freeComp, freeValue) where

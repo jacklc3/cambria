@@ -102,7 +102,9 @@ Systems, all installed inside the session:
 | OCaml | 5.3.0 (`ocaml-base-compiler`, opam 2.1.5 from Ubuntu, opam.ocaml.org reachable), multicont 1.0.3, `ocamlopt -O3` (ignored without flambda) |
 
 Commit measured: compiled Cambria and the interpreter at `e90b894`, 15 December 2026, with M7
-(aborting clauses and flattened arguments) in; later M7 commits emit the same Scheme. Koka, Effekt
+(aborting clauses and flattened arguments) in; later M7 commits emit the same Scheme. Six benchmarks
+were measured again at `d2d86d2` later the same day, in another session, after the merge of `main`'s product case and the
+shared `_uncons` (see "Product case and shared `_uncons`" below). Koka, Effekt
 and OCaml as measured at `2bb9ffb` the same day, with M5, M3b and the `div` and `mod` primitives.
 Machine: 4 vCPU Intel Xeon @ 2.10GHz, 15 GB RAM, Linux 6.18. The machine is a shared cloud VM, so
 differences under about 10% are noise.
@@ -158,6 +160,33 @@ front end, code generation and Chez compilation take 10 to 20 ms for these progr
 | jumps_loop | 10000000 | 4192 | 4159 | -33 |
 | refs_backtrack | 18 | 1653 | 1717 | +64 |
 | partialdiff_nth | 8 | 1628 | 1699 | +71 |
+
+## Product case and shared `_uncons`
+
+`2240924` merges `main`'s product case, `case v of { (x, y) -> c }`, into the compiler; pair
+patterns desugar to it instead of calls of `fst` and `snd`, and flattening recognizes it. `d2d86d2`
+then desugars a list `case` so that its arms share one call of `_uncons` on the scrutinee instead
+of one per pattern. Interleaved runs of `bench/run.sh 5` in the order before, merge, after, after,
+merge, before, on 15 December 2026 in one session; each cell is the mean of the two medians,
+run only, ms. Koka, Effekt and OCaml are carried over from the measurement at `2bb9ffb`, as none
+of them is installed in this session; the ratios are the After column divided by theirs.
+
+| Benchmark | n | Before (`bfcccf3`) | Merge (`2240924`) | After (`d2d86d2`) | Speed-up | Koka (`2bb9ffb`) | Effekt (`2bb9ffb`) | OCaml (`2bb9ffb`) | ÷ Koka |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| product_early | 100000 | 3508 | 3498 | 2504 | 1.40x | 1509 | 304 | 170 | 1.7 |
+| nqueens | 12 | 2849 | 2863 | 2599 | 1.10x | 1966 | 359 | 861 | 1.3 |
+| iterator | 40000000 | 598 | 608 | 650 | 0.92x | 278 | 20 | 288 | 2.3 |
+| tree_explore | 16 | 583 | 589 | 566 | 1.03x | 269 | 187 | 205 | 2.1 |
+| parsing_dollars | 20000 | 4198 | 4145 | 4365 | 0.96x | 3217 | 5.9 | 1984 | 1.4 |
+| countdown | 200000000 | 4827 | 5036 | 5204 | 0.93x | 2078 | 6.5 | 2858 | 2.5 |
+
+The merge alone changes no time beyond the noise: the Scheme it emits differs from `bfcccf3`'s
+only by a temporary that Chez's optimizer removes, and every function that had a worker keeps it.
+Sharing `_uncons` makes product_early 1.40x faster (the hand edit described under M7 below gave
+3.8 to 2.8 s), and nqueens, whose `safe` matches a list, 1.10x. iterator, parsing_dollars and
+countdown have no list match: their emitted Scheme and the prelude are byte-identical at
+`2240924` and `d2d86d2`, so their 4 to 8% there is the VM drifting between passes (countdown's two
+`bfcccf3` runs were 4981 and 4673 ms).
 
 ## M7: aborting clauses and flattened arguments
 
@@ -262,28 +291,29 @@ investigated further, as the interpreter is out of scope.
 
 ## Compiled times across commits
 
-Compiled Cambria at the large size at five commits, same machine and method except that the first
-two columns are end to end (which at these sizes is within noise of run only), and the M7 column was
-measured in another session, on a machine that ran unchanged code 5 to 15% slower. The `2bb9ffb` column
-also has the `mod` primitive, which accounts for most of the change in resume_nontail,
-tree_explore and handler_sieve.
+Compiled Cambria at the large size at six commits, same machine and method except that the first
+two columns are end to end (which at these sizes is within noise of run only), and the M7 and
+`d2d86d2` columns were measured in other sessions, the M7 one on a machine that ran unchanged code
+5 to 15% slower. The `d2d86d2` column has only the six benchmarks measured after the product case
+merge. The `2bb9ffb` column also has the `mod` primitive, which accounts for most of the change in
+resume_nontail, tree_explore and handler_sieve.
 
-| Benchmark | n | `9955645` (M5 complete) | `635a489` | `228dbc7` | `2bb9ffb` (M3b complete, `mod`) | `e90b894` (M7) | Koka |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| countdown | 200000000 | 16140 | 5028 | 4781 | 4820 | 5133 | 2078 |
-| fibonacci_recursive | 42 | 2598 | 2499 | 2559 | 2504 | 3414 | 1443 |
-| product_early | 100000 | 3428 | 3289 | 3283 | 3249 | 3764 | 1509 |
-| iterator | 40000000 | 1917 | 867 | 860 | 763 | 642 | 278 |
-| nqueens | 12 | 3278 | 3278 | 3381 | 3207 | 2959 | 1966 |
-| tree_explore | 16 | 1937 | 1748 | 1808 | 675 | 671 | 269 |
-| triples | 300 | 608 | 668 | 642 | 619 | 709 | 2034 |
-| parsing_dollars | 20000 | 9158 | 14231 | 8722 | 9011 | 4547 | 3217 |
-| resume_nontail | 10000 | 1829 | 1807 | 1762 | 584 | 744 | 1330 |
-| handler_sieve | 60000 | 7718 | 9307 | 8909 | 3611 | 4657 | 2027 |
-| nondet_state | 24 | 5198 | 5999 | 5835 | 4367 | 5182 | 5028 |
-| jumps_loop | 10000000 | 4970 | 3627 | 3594 | 3427 | 4192 | 1567 |
-| refs_backtrack | 18 | 1538 | 1648 | 1726 | 1517 | 1653 | - |
-| partialdiff_nth | 8 | 1693 | 1629 | 1581 | 1564 | 1628 | - |
+| Benchmark | n | `9955645` (M5 complete) | `635a489` | `228dbc7` | `2bb9ffb` (M3b complete, `mod`) | `e90b894` (M7) | `d2d86d2` (shared `_uncons`) | Koka |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| countdown | 200000000 | 16140 | 5028 | 4781 | 4820 | 5133 | 5204 | 2078 |
+| fibonacci_recursive | 42 | 2598 | 2499 | 2559 | 2504 | 3414 | - | 1443 |
+| product_early | 100000 | 3428 | 3289 | 3283 | 3249 | 3764 | 2504 | 1509 |
+| iterator | 40000000 | 1917 | 867 | 860 | 763 | 642 | 650 | 278 |
+| nqueens | 12 | 3278 | 3278 | 3381 | 3207 | 2959 | 2599 | 1966 |
+| tree_explore | 16 | 1937 | 1748 | 1808 | 675 | 671 | 566 | 269 |
+| triples | 300 | 608 | 668 | 642 | 619 | 709 | - | 2034 |
+| parsing_dollars | 20000 | 9158 | 14231 | 8722 | 9011 | 4547 | 4365 | 3217 |
+| resume_nontail | 10000 | 1829 | 1807 | 1762 | 584 | 744 | - | 1330 |
+| handler_sieve | 60000 | 7718 | 9307 | 8909 | 3611 | 4657 | - | 2027 |
+| nondet_state | 24 | 5198 | 5999 | 5835 | 4367 | 5182 | - | 5028 |
+| jumps_loop | 10000000 | 4970 | 3627 | 3594 | 3427 | 4192 | - | 1567 |
+| refs_backtrack | 18 | 1538 | 1648 | 1726 | 1517 | 1653 | - | - |
+| partialdiff_nth | 8 | 1693 | 1629 | 1581 | 1564 | 1628 | - | - |
 
 
 ## Results per benchmark
