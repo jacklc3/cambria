@@ -188,22 +188,36 @@ desugarOpChain e chain = fst <$> climb 0 e chain
           _ -> return ()
         climb minPrec (apply bop lhs rhs') rest''
 
+-- When an arm matches a list pattern at the top, the arms share one call of _uncons on the scrutinee.
 desugarCases :: Ident -> [(Pattern, SugaredComp)] -> Desugar Computation
-desugarCases x [] = return $ call "_matchfail" (VGround () GUnit)
-desugarCases x ((p, s) : rest)
+desugarCases x cases
+  | any (listPattern . fst) cases = do
+      u <- fresh
+      CDo () u (call "_uncons" (VVar () x)) <$> desugarArms (Just u) x cases
+  | otherwise = desugarArms Nothing x cases
+  where
+    listPattern = \case
+      PNil      -> True
+      PCons _ _ -> True
+      _         -> False
+
+desugarArms :: Maybe Ident -> Ident -> [(Pattern, SugaredComp)] -> Desugar Computation
+desugarArms _ _ [] = return $ call "_matchfail" (VGround () GUnit)
+desugarArms u x ((p, s) : rest)
   | irrefutable p = do
       unless (null rest) $ throwError "Unreachable cases after an irrefutable pattern"
       c <- desugarComp s
-      desugarCase x p c (call "_matchfail" (VGround () GUnit))
+      desugarCase u x p c (call "_matchfail" (VGround () GUnit))
   | otherwise = do
-      onFail <- desugarCases x rest
+      onFail <- desugarArms u x rest
       c <- desugarComp s
       tmp <- fresh
-      c' <- desugarCase x p c (call tmp (VGround () GUnit))
+      c' <- desugarCase u x p c (call tmp (VGround () GUnit))
       return $ CDo () tmp (CReturn () (VFun () "_" onFail)) c'
 
-desugarCase :: Ident -> Pattern -> Computation -> Computation -> Desugar Computation
-desugarCase x p onMatch onFail = case p of
+-- unconsed: a variable already bound to _uncons x.
+desugarCase :: Maybe Ident -> Ident -> Pattern -> Computation -> Computation -> Desugar Computation
+desugarCase unconsed x p onMatch onFail = case p of
   PVar y         -> return $ CDo () y (CReturn () (VVar () x)) onMatch
   PWild          -> return onMatch
   PUnit          -> return $ CDo () "_" (CReturn () (VAnnot () (VVar () x) TUnit)) onMatch
@@ -214,12 +228,12 @@ desugarCase x p onMatch onFail = case p of
   PPair p1 p2    -> do
     tmp1 <- fresh
     tmp2 <- fresh
-    c2 <- desugarCase tmp2 p2 onMatch onFail
-    c1 <- desugarCase tmp1 p1 c2 onFail
+    c2 <- desugarCase Nothing tmp2 p2 onMatch onFail
+    c1 <- desugarCase Nothing tmp1 p1 c2 onFail
     return $ CCasePair () (VVar () x) tmp1 tmp2 c1
   PEither side q -> do
     tmp <- fresh
-    c <- desugarCase tmp q onMatch onFail
+    c <- desugarCase Nothing tmp q onMatch onFail
     return $ case side of
       L -> CCase () (VVar () x) tmp c "_" onFail
       R -> CCase () (VVar () x) "_" onFail tmp c
@@ -229,10 +243,12 @@ desugarCase x p onMatch onFail = case p of
     eq lit = do
       tmp <- fresh
       return $ CDo () tmp (call "_eq" (VGround () (GPair (VVar () x) lit))) (CIf () (VVar () tmp) onMatch onFail)
-    uncons q = do
-      tmp <- fresh
-      c <- desugarCase tmp q onMatch onFail
-      return $ CDo () tmp (call "_uncons" (VVar () x)) c
+    uncons q = case unconsed of
+      Just u  -> desugarCase Nothing u q onMatch onFail
+      Nothing -> do
+        tmp <- fresh
+        c <- desugarCase Nothing tmp q onMatch onFail
+        return $ CDo () tmp (call "_uncons" (VVar () x)) c
 
 -- mutual recursion as a single rec over the tuple of definitions (Bekic)
 desugarLetRec :: [(Ident, [Pattern], SugaredComp)] -> SugaredComp -> Desugar Computation

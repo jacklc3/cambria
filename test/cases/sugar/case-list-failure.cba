@@ -1,0 +1,11 @@
+-- A list case with no matching arm fails where it is matched, after the print before it.
+-- @expect-type: Int!{ print : Str ~> Unit }
+let second xs = case xs of {
+  []          -> return 0,
+  _ :: y :: _ -> return y
+} in
+do a <- second (1 :: 2 :: []) in
+!print "before" ;
+do b <- second (1 :: []) in
+!print "after" ;
+return (a + b)

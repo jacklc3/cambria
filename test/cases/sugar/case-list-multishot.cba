@@ -1,0 +1,15 @@
+-- A continuation captured in an arm of a list case resumes more than once.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 63
+effect !decide : Unit ~> Bool.
+let pick xs = case xs of {
+  []          -> return 0,
+  x :: y :: _ -> if !decide () then return x else return y,
+  x :: _      -> return x
+} in
+with handler {
+  decide _ k -> do a <- k true in do b <- k false in return (a + b)
+} handle
+do p <- pick (1 :: 2 :: []) in
+do q <- pick (10 :: []) in
+return (p + q * 3)

@@ -1,0 +1,17 @@
+-- Arms over one list scrutinee, with nested list patterns and a wildcard after them.
+-- @expect-type: ((Int * (Int * (Int * Int))) * (Bool * Bool))!{}
+-- @expect-value: Pure: ((0, (7, (12, 300))), (True, False))
+let describe xs = case xs of {
+  []                -> return 0,
+  x :: []           -> return x,
+  x :: y :: []      -> return (x * 10 + y),
+  _ :: _ :: z :: _  -> return (z * 100)
+} in
+let isEmpty xs = case xs of { [] -> return true, _ -> return false } in
+do a <- describe [] in
+do b <- describe (7 :: []) in
+do c <- describe (1 :: 2 :: []) in
+do d <- describe (5 :: 6 :: 3 :: 4 :: []) in
+do e <- isEmpty [] in
+do f <- isEmpty (1 :: []) in
+return ((a, (b, (c, d))), (e, f))
