@@ -1,0 +1,4 @@
+-- The product case binds both components of a pair at once.
+-- @expect-type: (Bool * Int)!{}
+-- @expect-value: Pure: (True, 1)
+case (1, true) of { (x, y) -> return (y, x) }

@@ -1,0 +1,12 @@
+-- Pair patterns mixed with refutable sub-patterns fall through in order.
+-- @expect-type: (Str * (Str * Str))!{}
+-- @expect-value: Pure: ("zero", ("empty", "same"))
+let classify p = case p of {
+  (0, _)       -> return "zero",
+  (_, [])      -> return "empty",
+  (n, x :: _)  -> if n == x then return "same" else return "different"
+} in
+do a <- classify (0, 1 :: []) in
+do b <- classify (5, []) in
+do c <- classify (2, 2 :: []) in
+return (a, (b, c))

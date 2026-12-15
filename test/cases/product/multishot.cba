@@ -1,0 +1,12 @@
+-- Continuations captured inside product cases resume more than once.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 404
+effect !decide : Unit ~> Bool.
+with handler {
+  decide _ k -> do a <- k true in do b <- k false in return (a + b)
+} handle
+case (100, 1) of { (x, y) ->
+  do (a, b) <- if !decide () then return (x, y) else return (y, x) in
+  do c <- if !decide () then return a else return b in
+  return (c * 2)
+}

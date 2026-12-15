@@ -1,0 +1,6 @@
+-- Nested pair patterns in a case, with wildcards and a unit component.
+-- @expect-type: ((Bool * Double) * Int)!{}
+-- @expect-value: Pure: ((True, 2.5), 1)
+case ((1, ()), ("a", (true, 2.5))) of {
+  ((n, ()), (_, (b, d))) -> return ((b, d), n)
+}

@@ -49,6 +49,10 @@ eval env k = \case
       R.VGround (GEither L v) -> eval (def x1 v env) k c1
       R.VGround (GEither R v) -> eval (def x2 v env) k c2
       v                       -> error $ "Non-either in case analysis: " ++ show v
+  CCasePair e x1 x2 c ->
+    case evalValue env e of
+      R.VGround (GPair v1 v2) -> eval (def x2 v2 (def x1 v1 env)) k c
+      v                       -> error $ "Non-pair in case analysis: " ++ show v
   CDo x c1 c2 ->
     eval env (R.FDo x c2 env : k) c1
   CEffect _ _ c -> eval env k c

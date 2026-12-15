@@ -27,6 +27,7 @@ data Computation
   | CDo Ident Computation Computation
   | CIf Value Computation Computation
   | CCase Value Ident Computation Ident Computation
+  | CCasePair Value Ident Ident Computation
   | CApp Value Value
   | CHandle Value [(Ident, ValueType)] Computation
   | CEffect Op Arity Computation
@@ -38,8 +39,10 @@ instance Show Computation where
   show (CDo x c1 c2)  = "do " ++ x ++ " <- " ++ show c1 ++ " in " ++ show c2
   show (CIf v c1 c2)  = "if " ++ show v ++ " then " ++ show c1 ++ " else " ++ show c2
   show (CCase v x1 c1 x2 c2) =
-    "case " ++ show v ++ " of { inl " ++ show x1 ++ " -> " ++ show c1 ++ ", inr "
-    ++ show x2 ++ " -> " ++ show c2 ++ " }"
+    "case " ++ show v ++ " of { inl " ++ x1 ++ " -> " ++ show c1 ++ ", inr "
+    ++ x2 ++ " -> " ++ show c2 ++ " }"
+  show (CCasePair v x1 x2 c) =
+    "case " ++ show v ++ " of { (" ++ x1 ++ ", " ++ x2 ++ ") -> " ++ show c ++ " }"
   show (CApp v1 v2)   = show v1 ++ " " ++ show v2
   show (CHandle h sig c) = "with " ++ showParams sig ++ show h ++ " handle " ++ show c
     where
