@@ -5,8 +5,9 @@
 # benchmark: the median wall-clock time of RUNS runs at each size, and the result, which must agree.
 #
 # Tools come from the PATH or from KOKA, EFFEKT and OPAM (with OCAML_SWITCH, which needs multicont).
-# Compiled Cambria is timed end to end (front end, code generation, Chez compiling and running), as
-# `cambria-chez file` runs it; the others are compiled ahead and only the executable is timed.
+# Every system is compiled ahead and only its program's process is timed: for Cambria, `cambria-chez
+# --emit` and Chez's compile-file make a .so, and the timed run is `scheme --script prog.so`. A second
+# column times `cambria-chez file` end to end (front end, code generation, Chez compiling and running).
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -89,6 +90,14 @@ build() {
   esac
 }
 
+# Emits and compiles a Cambria program with the parameters Chez uses when cambria-chez runs it.
+compile_cambria() {
+  local so="${1%.cba}.so"
+  "$CAMBRIA_CHEZ" --emit "${1%.cba}.ss" "$1"
+  echo "(compile-file \"${1%.cba}.ss\" \"$so\")" | "$CHEZ" -q > /dev/null
+  echo "$so"
+}
+
 instantiate() {
   sed "s/^let n = [0-9]* in/let n = $3 in/" "bench/$1/$2.cba" > "$WORK/$2-$3.cba"
   echo "$WORK/$2-$3.cba"
@@ -137,7 +146,9 @@ echo "Runs per cell: $RUNS, median wall-clock milliseconds. A run is capped at $
 echo
 
 empty=test/cases/core/function-app.cba
-echo "Start-up (empty program, $empty): interpreter $(measure "$CAMBRIA" +RTS -M8g -RTS "$empty" | cut -d' ' -f1) ms, compiled $(measure "$CAMBRIA_CHEZ" "$empty" | cut -d' ' -f1) ms."
+cp "$empty" "$WORK/empty.cba"
+echo '(display 0) (newline)' > "$WORK/nothing.ss"
+echo "Start-up (empty program, $empty): interpreter $(measure "$CAMBRIA" +RTS -M8g -RTS "$empty" | cut -d' ' -f1) ms, compiled $(measure "$CHEZ" --script "$(compile_cambria "$WORK/empty.cba")" | cut -d' ' -f1) ms, end to end $(measure "$CAMBRIA_CHEZ" "$empty" | cut -d' ' -f1) ms; Chez running a one-line script $(measure "$CHEZ" --script "$WORK/nothing.ss" | cut -d' ' -f1) ms."
 echo
 
 SYSTEMS=(koka effekt ocaml)
@@ -153,12 +164,12 @@ for b in "${BENCHES[@]}"; do
 
   echo "### $name"
   echo
-  echo "| n | Result | Interpreter | Compiled | Koka | Effekt | OCaml |"
-  echo "|---:|---:|---:|---:|---:|---:|---:|"
+  echo "| n | Result | Interpreter | Compiled | End to end | Koka | Effekt | OCaml |"
+  echo "|---:|---:|---:|---:|---:|---:|---:|---:|"
   declare -A stopped=()
   for n in $interp_sizes $more_sizes; do
     cells=() results=()
-    for sys in interp chez "${SYSTEMS[@]}"; do
+    for sys in interp chez e2e "${SYSTEMS[@]}"; do
       cell="-"
       if [ -n "${stopped[$sys]:-}" ]; then
         cell="${stopped[$sys]}"
@@ -170,6 +181,8 @@ for b in "${BENCHES[@]}"; do
               r=$(CAP=$INTERP_CAP measure "$CAMBRIA" +RTS -M8g -RTS "$(instantiate "$group" "$name" "$n")")
             fi ;;
           chez)
+            if [ -n "$has_cambria" ]; then r=$(measure "$CHEZ" --script "$(compile_cambria "$(instantiate "$group" "$name" "$n")")"); fi ;;
+          e2e)
             if [ -n "$has_cambria" ]; then r=$(measure "$CAMBRIA_CHEZ" "$(instantiate "$group" "$name" "$n")"); fi ;;
           *)
             if [ -n "${built[$sys]}" ]; then r=$(measure "$WORK/$sys/$name" "$n"); fi ;;
