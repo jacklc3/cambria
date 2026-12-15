@@ -62,7 +62,7 @@ CHEZ="$(command -v scheme || command -v chezscheme)"
 ocaml() { "$OPAM" exec --switch="$OCAML_SWITCH" -- "$@"; }
 HAVE_OCAML=""
 if [ -n "$OPAM" ]; then
-  MULTICONT="$("$OPAM" var --switch="$OCAML_SWITCH" lib 2> /dev/null)/multicont"
+  MULTICONT="$("$OPAM" var --switch="$OCAML_SWITCH" lib 2> /dev/null || true)/multicont"
   if [ -d "$MULTICONT" ]; then HAVE_OCAML=1; fi
 fi
 

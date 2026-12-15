@@ -155,7 +155,9 @@ interpreter can finish, compiled time is mostly its 80 ms start-up, so the speed
 
 No mismatch, crash or pathological slowness in the compiler: every benchmark gives the same result
 in both back ends at every size run (14 programs in the differential suite, and every cell of the
-tables below), and no compiled run came near the time or memory cap.
+tables below), and no compiled run came near the time or memory cap. The one performance problem seen
+is a regression in the in-progress M3b work: parsing_dollars is 1.55x slower at `635a489` than at
+`9955645` (see the follow-up section).
 
 The interpreter, however, leaks space under function-carrier state handlers, which makes it
 quadratic: countdown takes 94 ms at n = 1000, 388 ms at 2000 and 1574 ms at 4000, holding 372 MB
@@ -291,3 +293,39 @@ Start-up, the empty program `test/cases/core/function-app.cba`: interpreter 17 m
 | 6 | 10080 | 3069 | 228 | - | - | - |
 | 8 | 725760 | - | 1693 | - | - | - |
 
+
+## Follow-up: native stateful handlers in progress
+
+M3b work landed on `compiler` while this report was being written. The compiled column again at
+`635a489` (`Reuse captured frames on the first resumption of a capture across a native frame`,
+measured as `a93a1cc`, which only adds this report), same method, same machine; the differential
+suite there is 208 files, 0 mismatch, 0 error, and every result agrees with the table above. This
+is a snapshot of unfinished work, not a milestone.
+
+| Benchmark | n | Compiled at `9955645` | Compiled at `635a489` | Ratio | Koka |
+|---|---:|---:|---:|---:|---:|
+| countdown | 200000000 | 16140 | 5028 | 0.31 | 2089 |
+| fibonacci_recursive | 42 | 2598 | 2499 | 0.96 | 1424 |
+| product_early | 100000 | 3428 | 3289 | 0.96 | 1570 |
+| iterator | 40000000 | 1917 | 867 | 0.45 | 289 |
+| nqueens | 12 | 3278 | 3278 | 1.00 | 2085 |
+| tree_explore | 16 | 1937 | 1748 | 0.90 | 297 |
+| triples | 300 | 608 | 668 | 1.10 | 2041 |
+| parsing_dollars | 20000 | 9158 | 14231 | 1.55 | 3417 |
+| resume_nontail | 10000 | 1829 | 1807 | 0.99 | 1373 |
+| handler_sieve | 60000 | 7718 | 9307 | 1.21 | 2085 |
+| nondet_state | 24 | 5198 | 5999 | 1.15 | 5238 |
+| jumps_loop | 10000000 | 4970 | 3627 | 0.73 | 1506 |
+| refs_backtrack | 18 | 1538 | 1648 | 1.07 | - |
+| partialdiff_nth | 8 | 1693 | 1629 | 0.96 | - |
+
+Running function-carrier handlers with their state in a frame slot makes countdown 3.2x faster
+(now 2.4x Koka) and iterator 2.2x faster, and jumps_loop 1.4x. But parsing_dollars is 1.55x
+*slower* (9.2 s to 14.2 s, confirmed by two further runs at 14.0 s), and handler_sieve (1.21x) and
+nondet_state (1.15x) also slowed. parsing_dollars has a state handler (`!getc`) whose clause performs
+`!stop`, which escapes to an outer handler, inside a summing state handler; that combination may be
+falling off the new fast path. Reported for the M3b work, not investigated here.
+
+Later M3b commits (`5a302e0`, `228dbc7`) were not measured. At `228dbc7` the differential suite,
+including every benchmark here at its committed size, is 209 files: 179 match, 29 rejected,
+1 skipped, 0 mismatch, 0 error.
