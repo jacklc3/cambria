@@ -83,6 +83,13 @@ desugarComp = \case
   SCMatch e [(PEither R p2, s2), (PEither L p1, s1)]
     | irrefutable p1 && irrefutable p2 ->
         desugarComp (SCMatch e [(PEither L p1, s1), (PEither R p2, s2)])
+  SCMatch e [(PPair p1 p2, s)]
+    | irrefutable p1 && irrefutable p2 -> do
+        (k, v) <- desugarExpr e
+        c <- desugarComp s
+        (x2, c1) <- desugarPattern p2 c
+        (x1, c2) <- desugarPattern p1 c1
+        return $ k (CCasePair v x1 x2 c2)
   SCMatch e cases -> do
     (k,  v) <- desugarExpr e
     (k', x) <- case v of
@@ -200,8 +207,7 @@ desugarCase x p onMatch onFail = case p of
     tmp2 <- fresh
     c2 <- desugarCase tmp2 p2 onMatch onFail
     c1 <- desugarCase tmp1 p1 c2 onFail
-    return $ CDo tmp1 (call "_fst" (VVar x)) $
-             CDo tmp2 (call "_snd" (VVar x)) c1
+    return $ CCasePair (VVar x) tmp1 tmp2 c1
   PEither side q -> do
     tmp <- fresh
     c <- desugarCase tmp q onMatch onFail
@@ -263,8 +269,7 @@ desugarPattern (PPair p1 p2) c = do
   tmp <- fresh
   (x2, c1) <- desugarPattern p2 c
   (x1, c2) <- desugarPattern p1 c1
-  return (tmp, CDo x1 (call "_fst" (VVar tmp)) $
-               CDo x2 (call "_snd" (VVar tmp)) c2)
+  return (tmp, CCasePair (VVar tmp) x1 x2 c2)
 desugarPattern _ _ = throwError "Refutable pattern in binding position"
 
 desugarArguments :: [Pattern] -> Computation -> Desugar Computation
