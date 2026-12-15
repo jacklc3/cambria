@@ -1,9 +1,6 @@
 -- Maximum over all root-to-leaf paths of a fold, with choose resumed twice and the state global
 -- cf. effect-handlers-bench tree_explore; the DAG tree Node (t, n, t) is the list n :: t
 let n = 5 in
-let rec mod (a, b) =
-  if a < b then return a
-  else do r <- mod (a, b + b) in if r >= b then r - b else return r in
 let abs x = if x < 0 then 0 - x else return x in
 let op (x, y) = mod (abs (x - 503 * y + 37), 1009) in
 let rec make n = if n == 0 then return [] else do t <- make (n - 1) in n :: t in

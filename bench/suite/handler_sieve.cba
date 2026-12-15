@@ -1,9 +1,6 @@
 -- Sum the primes below n, installing one handler for !prime per prime found
--- cf. effect-handlers-bench handler_sieve; mod is by doubling as there is no integer remainder
+-- cf. effect-handlers-bench handler_sieve
 let n = 10 in
-let rec mod (a, b) =
-  if a < b then return a
-  else do r <- mod (a, b + b) in if r >= b then r - b else return r in
 let rec primes (i, a) =
   if i >= n then return a
   else if !prime i then

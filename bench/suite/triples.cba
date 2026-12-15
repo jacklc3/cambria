@@ -1,9 +1,6 @@
 -- Hash-sum of the strictly decreasing triples summing to n, by flip and fail
--- cf. effect-handlers-bench triples; mod is by doubling as there is no integer remainder
+-- cf. effect-handlers-bench triples
 let n = 10 in
-let rec mod (a, b) =
-  if a < b then return a
-  else do r <- mod (a, b + b) in if r >= b then r - b else return r in
 let rec choice m =
   if m < 1 then absurd (!fail ())
   else if !flip () then return m
