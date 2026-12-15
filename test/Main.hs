@@ -2,7 +2,6 @@ module Main where
 
 import Control.Exception (SomeException, evaluate, try)
 import Control.Monad (filterM, unless)
-import Data.Char (isDigit)
 import Data.Function (on)
 import Data.List (groupBy, intercalate, isInfixOf, sort, stripPrefix)
 import Data.Maybe (mapMaybe)
@@ -12,12 +11,10 @@ import System.Exit (exitFailure, exitSuccess)
 import System.FilePath
   ((</>), dropExtension, makeRelative, takeDirectory, takeExtension)
 
-import Primitives (derived, primitives)
+import Primitives (primitives)
 import Interpreter.Primitives (initialEnv, implementations)
 import Elaborate (elaborate)
-import Inference.Infer (infer)
 import Interpreter.Semantics (eval)
-import Syntax.Core (Computation(..), Value(VVar))
 
 casesDir, examplesDir :: FilePath
 casesDir    = "test/cases"
@@ -114,28 +111,6 @@ primitiveKeys = (casesDir </> "primitives" </> "same-keys", outcome)
       | null unmatched = Pass
       | otherwise      = Fail $ "Primitives without both a scheme and an implementation: " ++ unwords unmatched
 
--- The declared scheme of each derived function must be the type inferred for its definition.
-derivedSchemes :: (FilePath, Outcome)
-derivedSchemes = (casesDir </> "primitives" </> "derived-schemes", outcome)
-  where
-    typeOf c = canonical . show <$> infer c
-    mismatched = [ f | (f, (_, v)) <- Map.toList derived
-                     , typeOf (CReturn v) /= typeOf (CReturn (VVar f)) ]
-    outcome
-      | null mismatched = Pass
-      | otherwise       = Fail $ "Derived functions whose scheme differs from their definition: " ++ unwords mismatched
-
--- Renames the fresh variables of a printed type in order of first appearance.
-canonical :: String -> String
-canonical = go Map.empty
-  where
-    go m ('_' : k : rest)
-      | k `elem` "te", (ds@(_ : _), rest') <- span isDigit rest =
-          let m' = Map.insertWith (\_ old -> old) (k : ds) (k : show (Map.size m)) m
-          in '_' : (m' Map.! (k : ds)) ++ go m' rest'
-    go m (c : rest) = c : go m rest
-    go _ [] = []
-
 judgeIO :: [Expectation] -> FilePath -> IO (FilePath, Outcome)
 judgeIO forced path = do
   src <- readFile path
@@ -151,7 +126,7 @@ main = do
       exitFailure) [casesDir, examplesDir]
   cases    <- findCases casesDir
   examples <- findCases examplesDir
-  results  <- ([primitiveKeys, derivedSchemes] ++) <$> ((++) <$> mapM (judgeIO []) cases
+  results  <- (primitiveKeys :) <$> ((++) <$> mapM (judgeIO []) cases
                                          <*> mapM (judgeIO [Runs]) examples)
   mapM_ printGroup (groupBy ((==) `on` testGroup . fst) results)
   let passed = length [() | (_, Pass) <- results]
