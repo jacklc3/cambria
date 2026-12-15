@@ -1,0 +1,9 @@
+-- An inner handler for the same operation whose clause is not tail-resumptive shadows the known one.
+-- @expect-type: (Int * (Int * Int))!{}
+-- @expect-value: Pure: (1, (12, 1))
+with handler { ask _ k -> k 1 } handle
+do a <- !ask () in
+do b <- with handler { ask _ k -> do p <- k 2 in do q <- k 3 in return (p * q) } handle
+          do x <- !ask () in return (x + a) in
+do c <- !ask () in
+return (a, (b, c))

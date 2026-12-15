@@ -1,0 +1,9 @@
+-- A let-bound handler used twice, each handle answering its operations with the clause.
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (8, 8)
+let base = 4 in
+let reader = handler { ask _ k -> k base } in
+let twice = handler { return x -> return (x * 2) } in
+do a <- with reader handle (do x <- !ask () in do y <- !ask () in return (x + y)) in
+do b <- with twice handle with reader handle !ask () in
+return (a, b)

@@ -1,0 +1,8 @@
+-- A handler between the operation and its known handler resumes under a new handler for the operation, which answers it.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 101
+with handler { ask _ k -> k 1 } handle
+with handler { other _ k -> with handler { ask _ k2 -> k2 100 } handle k () } handle
+do _ <- !other () in
+do a <- !ask () in
+return (a + 1)

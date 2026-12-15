@@ -9,7 +9,7 @@ import Control.Monad.State (State, evalState, state)
 import qualified Data.Map as Map
 import qualified Data.Set as Set
 
-import Syntax.Core (Ground(..), Ident, Side(..))
+import Syntax.Core (Ground(..), Ident, Op, Side(..))
 import Compiler.IR
 
 type Fresh = State Int
@@ -17,10 +17,14 @@ type Fresh = State Int
 optimize :: Comp -> Comp
 optimize c = evalState (pipeline c) 0
   where
-    pipeline = rename Map.empty >=> pure . direct . simplify
+    pipeline = rename Map.empty >=> cleanup >=> resolve >=> cleanup >=> resolve >=> cleanup >=> cleanup
+    cleanup = direct . simplify
 
 fresh :: Ident -> Fresh Ident
 fresh x = state (\n -> (takeWhile (/= '#') x ++ "#" ++ show n, n + 1))
+
+tick :: Fresh Int
+tick = state (\n -> (n, n + 1))
 
 -- Gives every binder a fresh name; env maps the variables in scope to their new names.
 rename :: Map.Map Ident Ident -> Comp -> Fresh Comp
@@ -195,41 +199,102 @@ functions = comp
       _         -> mempty
 
 -- Marks as direct every computation that performs nothing, given the functions whose bodies perform
--- nothing: the greatest set whose bodies are direct assuming them.
-direct :: Comp -> Comp
+-- nothing, and removes a handle of a known handler whose handled computation performs nothing: it is
+-- the return clause, then the finally clause. The functions are the greatest set whose bodies are
+-- direct assuming them.
+direct :: Comp -> Fresh Comp
 direct c0 = rewrite c0
   where
     defs = functions c0
+    handlers = handlerValues c0
     known = fixpoint (Map.keysSet defs)
     fixpoint s =
       let s' = Set.filter (\f -> directIn s (defs Map.! f)) s
       in  if s' == s then s else fixpoint s'
 
-    rewrite (Comp d s) = let s' = shapeWith s in Comp (d || syntactic s') s'
+    knownHandler = \case
+      Handler h -> Just (return h)
+      Var x     -> copy <$> Map.lookup x handlers
+      _         -> Nothing
+    -- A handler bound by name may be removed at several handles, so each gets its own binders.
+    copy h = do
+      (xr, envr) <- binder (fst (retClause h)) Map.empty
+      cr <- rename envr (snd (retClause h))
+      fin <- traverse (\(xf, cf) -> do
+               (xf', envf) <- binder xf Map.empty
+               (,) xf' <$> rename envf cf) (finClause h)
+      return h { retClause = (xr, cr), finClause = fin }
+
+    rewrite (Comp d s) = case s of
+      Handle hv b | Just h <- knownHandler hv -> do
+        b' <- rewrite b
+        if isDirect b' then h >>= inline d b' else return (Comp d (Handle hv b'))
+      _ -> do
+        s' <- shapeWith s
+        return (Comp (d || syntactic s') s')
 
     shapeWith = \case
-      Return v           -> Return (value v)
-      Perform o v        -> Perform o (value v)
-      Do x c1 c2         -> Do x (rewrite c1) (rewrite c2)
-      If v c1 c2         -> If (value v) (rewrite c1) (rewrite c2)
-      Case v x1 c1 x2 c2 -> Case (value v) x1 (rewrite c1) x2 (rewrite c2)
-      App f v            -> App (value f) (value v)
-      Handle h c         -> Handle (value h) (rewrite c)
+      Return v           -> Return <$> value v
+      Perform o v        -> Perform o <$> value v
+      Do x c1 c2         -> Do x <$> rewrite c1 <*> rewrite c2
+      If v c1 c2         -> If <$> value v <*> rewrite c1 <*> rewrite c2
+      Case v x1 c1 x2 c2 -> Case <$> value v <*> pure x1 <*> rewrite c1 <*> pure x2 <*> rewrite c2
+      App f v            -> App <$> value f <*> value v
+      Handle h c         -> Handle <$> value h <*> rewrite c
+
+    inline d b h = do
+      let (xr, cr) = retClause h
+      cr' <- rewrite cr
+      let ret = Comp (isDirect cr') (Do xr b cr')
+      case finClause h of
+        Nothing       -> return ret { isDirect = d || isDirect ret }
+        Just (xf, cf) -> do
+          cf' <- rewrite cf
+          return (Comp (d || isDirect ret && isDirect cf') (Do xf ret cf'))
 
     value = \case
-      Lit g     -> Lit (fmap value g)
-      Fun x c   -> Fun x (rewrite c)
-      Rec f x c -> Rec f x (rewrite c)
-      Handler h -> Handler h
-        { retClause = fmap rewrite (retClause h)
-        , opClauses = [ oc { body = rewrite (body oc) } | oc <- opClauses h ]
-        , finClause = fmap (fmap rewrite) (finClause h)
-        }
-      v         -> v
+      Lit g     -> Lit <$> traverse value g
+      Fun x c   -> Fun x <$> rewrite c
+      Rec f x c -> Rec f x <$> rewrite c
+      Handler h -> do
+        ret <- traverse rewrite (retClause h)
+        ocs <- mapM (\oc -> (\b -> oc { body = b }) <$> rewrite (body oc)) (opClauses h)
+        fin <- traverse (traverse rewrite) (finClause h)
+        return (Handler h { retClause = ret, opClauses = ocs, finClause = fin })
+      v         -> return v
 
     syntactic = shapeDirect known isDirect
 
-    directIn s (Comp d sh) = d || shapeDirect s (directIn s) sh
+    directIn s (Comp d sh) = d || case sh of
+      Handle hv b | Just h <- knownValue hv ->
+        directIn s b && directIn s (snd (retClause h)) && all (directIn s . snd) (finClause h)
+      _ -> shapeDirect s (directIn s) sh
+    knownValue = \case
+      Handler h -> Just h
+      Var x     -> Map.lookup x handlers
+      _         -> Nothing
+
+-- The handler values bound by name.
+handlerValues :: Comp -> Map.Map Ident Handler
+handlerValues (Comp _ s) = case s of
+  Return v         -> value v
+  Perform _ v      -> value v
+  Do x c1 c2       -> named x c1 <> handlerValues c1 <> handlerValues c2
+  If v c1 c2       -> value v <> handlerValues c1 <> handlerValues c2
+  Case v _ c1 _ c2 -> value v <> handlerValues c1 <> handlerValues c2
+  App f v          -> value f <> value v
+  Handle h c       -> value h <> handlerValues c
+  where
+    named x = \case
+      Comp _ (Return (Handler h)) -> Map.singleton x h
+      _                           -> mempty
+    value = \case
+      Lit g     -> foldMap value g
+      Fun _ c   -> handlerValues c
+      Rec _ _ c -> handlerValues c
+      Handler h -> handlerValues (snd (retClause h)) <> foldMap (handlerValues . body) (opClauses h)
+                   <> foldMap (handlerValues . snd) (finClause h)
+      _         -> mempty
 
 shapeDirect :: Set.Set Ident -> (Comp -> Bool) -> Shape -> Bool
 shapeDirect fs dir = \case
@@ -242,3 +307,110 @@ shapeDirect fs dir = \case
   App (Var f) _    -> f `Set.member` fs
   App _ _          -> False
   Handle _ _       -> False
+
+-- known: for each operation whose innermost handler is statically known and has a clause that can run
+-- at the operation, that handler's number and clause. handlers: let-bound handler values.
+data Env = Env
+  { known    :: Map.Map Op (Int, OpClause)
+  , handlers :: Map.Map Ident Handler
+  }
+
+-- Replaces each operation whose handler is statically known by the handler's clause, when the clause
+-- is tail-resumptive and performs nothing, so it computes the value the operation resumes with.
+-- An operation's handler is known where it is performed in the handled computation of a handle of a
+-- known handler value, outside any function or handler value, which may run under other handlers.
+-- Each handle in between must not handle it, and must resume its continuations in place (see
+-- resumesInPlace): a continuation captured by it holds the frames up to it only, which could otherwise
+-- be resumed under another handler for the operation.
+resolve :: Comp -> Fresh Comp
+resolve = comp (Env mempty mempty)
+  where
+    comp env (Comp d s) = Comp d <$> case s of
+      Return v -> Return <$> value env v
+      Perform o v -> case Map.lookup o (known env) of
+        Just (_, oc) -> do
+          x' <- fresh (arg oc)
+          b  <- rename (Map.singleton (arg oc) x') (body oc)
+          v' <- value env v
+          return (Do x' (Comp True (Return v')) b)
+        Nothing -> Perform o <$> value env v
+      Do x c1 c2 -> do
+        c1' <- comp env c1
+        let env' = case shape c1' of
+              Return (Handler h) -> env { handlers = Map.insert x h (handlers env) }
+              _                  -> env
+        Do x c1' <$> comp env' c2
+      If v c1 c2 -> If <$> value env v <*> comp env c1 <*> comp env c2
+      Case v x1 c1 x2 c2 -> Case <$> value env v <*> pure x1 <*> comp env c1 <*> pure x2 <*> comp env c2
+      App f v -> App <$> value env f <*> value env v
+      Handle (Handler h) c -> do
+        h' <- handler env h
+        n  <- tick
+        Handle (Handler h') <$> comp (under n h' env) c
+      Handle (Var x) c | Just h <- Map.lookup x (handlers env) -> do
+        n <- tick
+        Handle (Var x) <$> comp (under n h env) c
+      Handle h c -> Handle <$> value env h <*> comp env { known = mempty } c
+
+    value env = \case
+      Lit g     -> Lit <$> traverse (value env) g
+      Fun x c   -> Fun x <$> comp (outside env) c
+      Rec f x c -> Rec f x <$> comp (outside env) c
+      Handler h -> Handler <$> handler (outside env) h
+      v         -> return v
+
+    outside env = env { known = mempty }
+
+    -- A handler's clauses run where its handle is, outside the handler.
+    handler env h = do
+      ret <- traverse (comp env) (retClause h)
+      ocs <- mapM (\oc -> (\b -> oc { body = b }) <$> comp env (body oc)) (opClauses h)
+      fin <- traverse (traverse (comp env)) (finClause h)
+      return h { retClause = ret, opClauses = ocs, finClause = fin }
+
+    under n h env =
+      let outer = if all (\oc -> resumesInPlace (cont oc) (body oc)) (opClauses h) then known env else mempty
+          enter oc
+            | resumption oc == TailResumptive && isDirect (body oc) = Map.insert (op oc) (n, oc)
+            | otherwise                                            = Map.delete (op oc)
+      in  env { known = foldr enter outer (opClauses h) }
+
+-- k is only ever called, and not under a handle, so a resumption runs where the clause runs and the
+-- resumed computation sees the same handlers outside the clause's handler as when it was captured.
+resumesInPlace :: Ident -> Comp -> Bool
+resumesInPlace k (Comp _ s) = case s of
+  Return v         -> free v
+  Perform _ v      -> free v
+  Do _ c1 c2       -> resumesInPlace k c1 && resumesInPlace k c2
+  If v c1 c2       -> free v && resumesInPlace k c1 && resumesInPlace k c2
+  Case v _ c1 _ c2 -> free v && resumesInPlace k c1 && resumesInPlace k c2
+  App f v          -> (called f || free f) && free v
+  Handle h c       -> free h && not (k `Set.member` freeIn c)
+  where
+    free v = not (k `Set.member` freeValue v)
+    called = \case
+      Var f -> f == k
+      _     -> False
+    freeIn c = freeComp c
+
+freeComp :: Comp -> Set.Set Ident
+freeComp (Comp _ s) = case s of
+  Return v         -> freeValue v
+  Perform _ v      -> freeValue v
+  Do _ c1 c2       -> freeComp c1 <> freeComp c2
+  If v c1 c2       -> freeValue v <> freeComp c1 <> freeComp c2
+  Case v _ c1 _ c2 -> freeValue v <> freeComp c1 <> freeComp c2
+  App f v          -> freeValue f <> freeValue v
+  Handle h c       -> freeValue h <> freeComp c
+
+-- With every binder unique, the variables occurring are a superset of the free ones that is exact
+-- for any variable bound outside.
+freeValue :: Value -> Set.Set Ident
+freeValue = \case
+  Lit g     -> foldMap freeValue g
+  Var x     -> Set.singleton x
+  Prim _    -> mempty
+  Fun _ c   -> freeComp c
+  Rec _ _ c -> freeComp c
+  Handler h -> freeComp (snd (retClause h)) <> foldMap (freeComp . body) (opClauses h)
+               <> foldMap (freeComp . snd) (finClause h)

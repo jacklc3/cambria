@@ -1,0 +1,7 @@
+-- A handler whose handled computation performs nothing reduces to its return and finally clauses.
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (12, 8)
+let h = handler { return x -> return (x + 1), ask _ k -> k 1, finally y -> return (y * 2) } in
+do a <- with h handle return 5 in
+do b <- with h handle (with handler { ask _ k -> k 3 } handle !ask ()) in
+return (a, b)

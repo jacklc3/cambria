@@ -1,0 +1,11 @@
+-- The return, finally and operation clauses of a handler run outside it, so their operations go to the outer handler.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 11100
+with handler { ask _ k -> k 10 } handle
+with handler {
+  return x -> do y <- !ask () in return (x + y),
+  ask _ k -> do y <- !ask () in k (y + 1),
+  finally z -> do w <- !ask () in return (z * w)
+} handle
+do a <- !ask () in
+return (a * 100)

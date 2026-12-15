@@ -1,0 +1,13 @@
+-- Operations answered by a known handler under a handler that resumes twice.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 28015
+let n = 7 in
+with handler { ask _ k -> k (n * 2) } handle
+with handler {
+  return x -> return x,
+  decide _ k -> do a <- k true in do b <- k false in return (a * 1000 + b)
+} handle
+do b <- !decide () in
+do x <- !ask () in
+do y <- if b then !ask () else return 1 in
+return (x + y)
