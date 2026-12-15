@@ -76,11 +76,11 @@ typeOf = value . valueAnnotation
 
 inferComp :: Computation' a -> Infer (Computation' CompType)
 inferComp = \case
-  CReturn' _ v -> do
+  CReturn _ v -> do
     v' <- inferValue v
     e <- freshEffects mempty
-    return $ CReturn' (TComp (typeOf v') e) v'
-  CApp' _ f v -> do
+    return $ CReturn (TComp (typeOf v') e) v'
+  CApp _ f v -> do
     f' <- inferValue f
     t1 <- fresh
     t2 <- fresh
@@ -89,29 +89,29 @@ inferComp = \case
     t1' <- applySubst t1
     v' <- checkValue v t1'
     t <- applySubst (TComp t2 e2)
-    return $ CApp' t f' v'
-  COp' _ op v -> do
+    return $ CApp t f' v'
+  COp _ op v -> do
     v' <- inferValue v
     t1 <- fresh
     e1 <- freshEffects mempty
     t <- applySubst (TComp t1 (addEffectOps (Map.singleton op (Arity (typeOf v') t1)) e1))
-    return $ COp' t op v'
-  CDo' _ x c1 c2 -> do
+    return $ COp t op v'
+  CDo _ x c1 c2 -> do
     c1' <- inferComp c1
     let t1 = compAnnotation c1'
     sc <- generalizeComp t1
     c2' <- extendVariable x sc (inferComp c2)
     unify (effects t1) (effects (compAnnotation c2'))
     t <- applySubst (compAnnotation c2')
-    return $ CDo' t x c1' c2'
-  CIf' _ v c1 c2 -> do
+    return $ CDo t x c1' c2'
+  CIf _ v c1 c2 -> do
     v' <- checkValue v TBool
     c1' <- inferComp c1
     c2' <- inferComp c2
     unify (compAnnotation c1') (compAnnotation c2')
     t <- applySubst (compAnnotation c1')
-    return $ CIf' t v' c1' c2'
-  CCase' _ v x1 c1 x2 c2 -> do
+    return $ CIf t v' c1' c2'
+  CCase _ v x1 c1 x2 c2 -> do
     tl <- fresh
     tr <- fresh
     v' <- checkValue v (TEither tl tr)
@@ -121,15 +121,15 @@ inferComp = \case
     c2' <- extendVariable x2 (Forall mempty mempty tr') (inferComp c2)
     unify (compAnnotation c1') (compAnnotation c2')
     t <- applySubst (compAnnotation c1')
-    return $ CCase' t v' x1 c1' x2 c2'
-  CEffect' _ op ar c -> do
+    return $ CCase t v' x1 c1' x2 c2'
+  CEffect _ op ar c -> do
     c' <- inferComp c
     let tc = compAnnotation c'
     t <- case Map.lookup op (effectOps (effects tc)) of
       Just ar' -> unify ar ar' >> applySubst tc
       Nothing -> return tc
-    return $ CEffect' t op ar c'
-  CHandle' _ v sigma c -> do
+    return $ CEffect t op ar c'
+  CHandle _ v sigma c -> do
     let sig = Map.fromList sigma
         badInst = Map.keysSet sig `Set.intersection` free PV sig
     unless (Set.null badInst) $ throwError
@@ -163,43 +163,43 @@ inferComp = \case
     unless (Set.null escaped) $ throwError
       $ "Escaped operations " ++ show (Set.toList escaped)
         ++ " mention parameters bound by this handler"
-    return $ CHandle' tOut' v' sigma (relabel c c')
-  CAnnot' _ c t -> do
+    return $ CHandle tOut' v' sigma (relabel c c')
+  CAnnot _ c t -> do
     c' <- inferComp c
     unify (compAnnotation c') t
     t' <- applySubst (compAnnotation c')
-    return $ CAnnot' t' c' t
+    return $ CAnnot t' c' t
 
 inferValue :: Value' a -> Infer (Value' CompType)
 inferValue = \case
-  VVar' _ x -> do
+  VVar _ x -> do
     t <- lookupVariable x
-    return $ VVar' (pureType t) x
-  VGround' _ g -> case g of
-    GInt i    -> return $ VGround' (pureType TInt) (GInt i)
-    GBool b   -> return $ VGround' (pureType TBool) (GBool b)
-    GString s -> return $ VGround' (pureType TString) (GString s)
-    GDouble d -> return $ VGround' (pureType TDouble) (GDouble d)
-    GUnit     -> return $ VGround' (pureType TUnit) GUnit
+    return $ VVar (pureType t) x
+  VGround _ g -> case g of
+    GInt i    -> return $ VGround (pureType TInt) (GInt i)
+    GBool b   -> return $ VGround (pureType TBool) (GBool b)
+    GString s -> return $ VGround (pureType TString) (GString s)
+    GDouble d -> return $ VGround (pureType TDouble) (GDouble d)
+    GUnit     -> return $ VGround (pureType TUnit) GUnit
     GPair v1 v2 -> do
       v1' <- inferValue v1
       v2' <- inferValue v2
       t <- applySubst (TPair (typeOf v1') (typeOf v2'))
-      return $ VGround' (pureType t) (GPair v1' v2')
+      return $ VGround (pureType t) (GPair v1' v2')
     GEither L v1 -> do
       v1' <- inferValue v1
       t2 <- fresh
-      return $ VGround' (pureType (TEither (typeOf v1') t2)) (GEither L v1')
+      return $ VGround (pureType (TEither (typeOf v1') t2)) (GEither L v1')
     GEither R v2 -> do
       t1 <- fresh
       v2' <- inferValue v2
-      return $ VGround' (pureType (TEither t1 (typeOf v2'))) (GEither R v2')
-  VFun' _ x c -> do
+      return $ VGround (pureType (TEither t1 (typeOf v2'))) (GEither R v2')
+  VFun _ x c -> do
     t1 <- fresh
     c' <- extendVariable x (Forall mempty mempty t1) (inferComp c)
     t <- applySubst (TFun t1 (compAnnotation c'))
-    return $ VFun' (pureType t) x c'
-  VRec' _ f x c -> do
+    return $ VFun (pureType t) x c'
+  VRec _ f x c -> do
     t1 <- fresh
     t2 <- fresh
     e2 <- freshEffects mempty
@@ -208,8 +208,8 @@ inferValue = \case
           $ inferComp c
     unify (compAnnotation c') (TComp t2 e2)
     t <- applySubst (TFun t1 (compAnnotation c'))
-    return $ VRec' (pureType t) f x c'
-  VHandler' _ (Handler (RetClause xr cr) opClauses finClause) -> do
+    return $ VRec (pureType t) f x c'
+  VHandler _ (Handler (RetClause xr cr) opClauses finClause) -> do
     let processOpClause (ops, hOut, cs) (op, OpClause x k cOp) = do
           opArg <- fresh
           opRet <- fresh
@@ -233,12 +233,12 @@ inferValue = \case
         finOut <- applySubst (compAnnotation cf')
         return (finOut, Just (FinClause xf cf'))
     t <- applySubst (THandler (TComp hInVal eIn) finOut)
-    return $ VHandler' (pureType t) (Handler (RetClause xr cr') (reverse ocs) fc')
-  VAnnot' _ v t -> do
+    return $ VHandler (pureType t) (Handler (RetClause xr cr') (reverse ocs) fc')
+  VAnnot _ v t -> do
     v' <- inferValue v
     unify (typeOf v') t
     t' <- applySubst t
-    return $ VAnnot' (pureType t') v' t
+    return $ VAnnot (pureType t') v' t
 
 checkValue :: Value' a -> ValueType -> Infer (Value' CompType)
 checkValue v t = do

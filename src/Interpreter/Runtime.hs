@@ -6,7 +6,7 @@ import System.Random (randomIO)
 
 import Interpreter.GC (collect)
 import Interpreter.Semantics (Result(..), eval, resume)
-import Syntax.Core hiding (Value(..))
+import Syntax.Core hiding (Value, Value'(..))
 import Interpreter.Value
 
 import Primitives (inbuiltOps)

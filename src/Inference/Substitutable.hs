@@ -95,11 +95,11 @@ instance Substitutable Scheme where
   free k (Forall _ _ t)               = free k t
 
 instance Substitutable (Value' a) where
-  apply s (VGround' a g)      = VGround' a (fmap (apply s) g)
-  apply s (VHandler' a h)     = VHandler' a (apply s h)
-  apply s (VFun' a x c)       = VFun' a x (apply s c)
-  apply s (VRec' a f x c)     = VRec' a f x (apply s c)
-  apply s (VAnnot' a v t)     = VAnnot' a (apply s v) (apply s t)
+  apply s (VGround a g)  = VGround a (fmap (apply s) g)
+  apply s (VHandler a h) = VHandler a (apply s h)
+  apply s (VFun a x c)   = VFun a x (apply s c)
+  apply s (VRec a f x c) = VRec a f x (apply s c)
+  apply s (VAnnot a v t) = VAnnot a (apply s v) (apply s t)
   apply _ v                   = v
   free _ _                    = mempty
 
@@ -111,15 +111,15 @@ instance Substitutable (Handler' a) where
   free _ _ = mempty
 
 instance Substitutable (Computation' a) where
-  apply s (CReturn' a v)           = CReturn' a (apply s v)
-  apply s (COp' a op v)            = COp' a op (apply s v)
-  apply s (CDo' a x c1 c2)         = CDo' a x (apply s c1) (apply s c2)
-  apply s (CIf' a v c1 c2)         = CIf' a (apply s v) (apply s c1) (apply s c2)
-  apply s (CCase' a v x1 c1 x2 c2) = CCase' a (apply s v) x1 (apply s c1) x2 (apply s c2)
-  apply s (CApp' a v1 v2)          = CApp' a (apply s v1) (apply s v2)
-  apply s (CEffect' a op ar c)     = CEffect' a op (apply s ar) (apply s c)
-  apply s (CAnnot' a c t)          = CAnnot' a (apply s c) (apply s t)
-  apply s (CHandle' a v sig c)     = CHandle' a (apply s v)
+  apply s (CReturn a v)           = CReturn a (apply s v)
+  apply s (COp a op v)            = COp a op (apply s v)
+  apply s (CDo a x c1 c2)         = CDo a x (apply s c1) (apply s c2)
+  apply s (CIf a v c1 c2)         = CIf a (apply s v) (apply s c1) (apply s c2)
+  apply s (CCase a v x1 c1 x2 c2) = CCase a (apply s v) x1 (apply s c1) x2 (apply s c2)
+  apply s (CApp a v1 v2)          = CApp a (apply s v1) (apply s v2)
+  apply s (CEffect a op ar c)     = CEffect a op (apply s ar) (apply s c)
+  apply s (CAnnot a c t)          = CAnnot a (apply s c) (apply s t)
+  apply s (CHandle a v sig c)     = CHandle a (apply s v)
                                                 (map (fmap (apply s)) sig)
                                                 (apply (shadowParams (map fst sig) s) c)
   free _ _                         = mempty

@@ -49,7 +49,7 @@ lookupFixity bop = do
     Nothing -> throwError $ "Infix function " ++ bop ++ " has no fixity in scope"
 
 call :: Ident -> Value -> Computation
-call = CApp . VVar
+call f = CApp () (VVar () f)
 
 desugar :: SugaredComp -> Either String Computation
 desugar c = runExcept (evalStateT (runReaderT (desugarComp c) builtinFixities) 0)
@@ -58,20 +58,20 @@ desugarComp :: SugaredComp -> Desugar Computation
 desugarComp = \case
   SCReturn e -> do
     (k, v) <- desugarExpr e
-    return $ k (CReturn v)
+    return $ k (CReturn () v)
   SCOp op e  -> do
     (k, v) <- desugarExpr e
-    return $ k (COp op v)
+    return $ k (COp () op v)
   SCDo p s1 s2 -> do
     c1 <- desugarComp s1
     c2 <- desugarComp s2
     (x, c2') <- desugarPattern p c2
-    return $ CDo x c1 c2'
+    return $ CDo () x c1 c2'
   SCIf e s1 s2 -> do
     (k, v) <- desugarExpr e
     c1 <- desugarComp s1
     c2 <- desugarComp s2
-    return $ k (CIf v c1 c2)
+    return $ k (CIf () v c1 c2)
   SCMatch e [(PEither L p1, s1), (PEither R p2, s2)]
     | irrefutable p1 && irrefutable p2 -> do
         (k, v) <- desugarExpr e
@@ -79,35 +79,35 @@ desugarComp = \case
         (x1, c1') <- desugarPattern p1 c1
         c2 <- desugarComp s2
         (x2, c2') <- desugarPattern p2 c2
-        return $ k (CCase v x1 c1' x2 c2')
+        return $ k (CCase () v x1 c1' x2 c2')
   SCMatch e [(PEither R p2, s2), (PEither L p1, s1)]
     | irrefutable p1 && irrefutable p2 ->
         desugarComp (SCMatch e [(PEither L p1, s1), (PEither R p2, s2)])
   SCMatch e cases -> do
     (k,  v) <- desugarExpr e
     (k', x) <- case v of
-      VVar y -> return (id, y)
+      VVar _ y -> return (id, y)
       _      -> do
         tmp <- fresh
-        return (CDo tmp (CReturn v), tmp)
+        return (CDo () tmp (CReturn () v), tmp)
     c <- desugarCases x cases
     return $ k (k' c)
   SCApp e1 e2 -> do
     (k1, v1) <- desugarExpr e1
     (k2, v2) <- desugarExpr e2
-    return $ (k1 . k2) (CApp v1 v2)
+    return $ (k1 . k2) (CApp () v1 v2)
   SCWith e sig s -> do
     (k, v) <- desugarExpr e
     sig' <- traverse (\(p, t) -> (,) p <$> desugarValueType t) sig
     c <- desugarComp s
-    return $ k (CHandle v sig' c)
+    return $ k (CHandle () v sig' c)
   SCEffect op ar s -> do
     c <- desugarComp s
-    return (CEffect op ar c)
+    return (CEffect () op ar c)
   SCAnnot s ct -> do
     c <- desugarComp s
     ct' <- desugarCompType ct
-    return $ CAnnot c ct'
+    return $ CAnnot () c ct'
   SCLetRec defs c -> desugarLetRec defs c
   SCFixity fx@(Fixity _ prec) bop c -> do
     when (prec > 9) $
@@ -119,40 +119,40 @@ desugarComp = \case
 
 desugarExpr :: SugaredExpr -> Desugar (Computation -> Computation, Value)
 desugarExpr = \case
-  SEVar x    -> return (id, VVar x)
-  SEUnit     -> return (id, VGround GUnit)
-  SEBool b   -> return (id, VGround (GBool b))
-  SEInt i    -> return (id, VGround (GInt i))
-  SEDouble n -> return (id, VGround (GDouble n))
-  SEString s -> return (id, VGround (GString s))
+  SEVar x    -> return (id, VVar () x)
+  SEUnit     -> return (id, VGround () GUnit)
+  SEBool b   -> return (id, VGround () (GBool b))
+  SEInt i    -> return (id, VGround () (GInt i))
+  SEDouble n -> return (id, VGround () (GDouble n))
+  SEString s -> return (id, VGround () (GString s))
   SEPair e1 e2 -> do
     (k1, v1) <- desugarExpr e1
     (k2, v2) <- desugarExpr e2
-    return (k1 . k2, VGround (GPair v1 v2))
+    return (k1 . k2, VGround () (GPair v1 v2))
   SEEither s e -> do
     (k, v) <- desugarExpr e
-    return (k, VGround (GEither s v))
+    return (k, VGround () (GEither s v))
   SEHandler cs -> do
     handler <- desugarHandler cs
-    return (id, VHandler handler)
+    return (id, VHandler () handler)
   SEFun (p:ps) s -> do
     c <- desugarComp s
     c1 <- desugarArguments ps c
     (x, c2) <- desugarPattern p c1
-    return (id, VFun x c2)
+    return (id, VFun () x c2)
   SERec g (p:ps) s -> do
     c <- desugarComp s
     c1 <- desugarArguments ps c
     (x, c2) <- desugarPattern p c1
-    return (id, VRec g x c2)
+    return (id, VRec () g x c2)
   SEComp s -> do
     tmp  <- fresh
     c <- desugarComp s
-    return (CDo tmp c, VVar tmp)
+    return (CDo () tmp c, VVar () tmp)
   SEAnnot e t -> do
     (k, v) <- desugarExpr e
     t' <- desugarValueType t
-    return (k, VAnnot v t')
+    return (k, VAnnot () v t')
 
 desugarOpChain :: SugaredExpr -> [(Ident, SugaredExpr)] -> Desugar SugaredExpr
 desugarOpChain e chain = fst <$> climb 0 e chain
@@ -173,51 +173,51 @@ desugarOpChain e chain = fst <$> climb 0 e chain
         climb minPrec (apply bop lhs rhs') rest''
 
 desugarCases :: Ident -> [(Pattern, SugaredComp)] -> Desugar Computation
-desugarCases x [] = return $ call "_matchfail" (VGround GUnit)
+desugarCases x [] = return $ call "_matchfail" (VGround () GUnit)
 desugarCases x ((p, s) : rest)
   | irrefutable p = do
       unless (null rest) $ throwError "Unreachable cases after an irrefutable pattern"
       c <- desugarComp s
-      desugarCase x p c (call "_matchfail" (VGround GUnit))
+      desugarCase x p c (call "_matchfail" (VGround () GUnit))
   | otherwise = do
       onFail <- desugarCases x rest
       c <- desugarComp s
       tmp <- fresh
-      c' <- desugarCase x p c (call tmp (VGround GUnit))
-      return $ CDo tmp (CReturn (VFun "_" onFail)) c'
+      c' <- desugarCase x p c (call tmp (VGround () GUnit))
+      return $ CDo () tmp (CReturn () (VFun () "_" onFail)) c'
 
 desugarCase :: Ident -> Pattern -> Computation -> Computation -> Desugar Computation
 desugarCase x p onMatch onFail = case p of
-  PVar y         -> return $ CDo y (CReturn (VVar x)) onMatch
+  PVar y         -> return $ CDo () y (CReturn () (VVar () x)) onMatch
   PWild          -> return onMatch
-  PUnit          -> return $ CDo "_" (CReturn (VAnnot (VVar x) TUnit)) onMatch
-  PInt i         -> eq (VGround (GInt i))
-  PDouble d      -> eq (VGround (GDouble d))
-  PBool b        -> eq (VGround (GBool b))
-  PString t      -> eq (VGround (GString t))
+  PUnit          -> return $ CDo () "_" (CReturn () (VAnnot () (VVar () x) TUnit)) onMatch
+  PInt i         -> eq (VGround () (GInt i))
+  PDouble d      -> eq (VGround () (GDouble d))
+  PBool b        -> eq (VGround () (GBool b))
+  PString t      -> eq (VGround () (GString t))
   PPair p1 p2    -> do
     tmp1 <- fresh
     tmp2 <- fresh
     c2 <- desugarCase tmp2 p2 onMatch onFail
     c1 <- desugarCase tmp1 p1 c2 onFail
-    return $ CDo tmp1 (call "_fst" (VVar x)) $
-             CDo tmp2 (call "_snd" (VVar x)) c1
+    return $ CDo () tmp1 (call "_fst" (VVar () x)) $
+             CDo () tmp2 (call "_snd" (VVar () x)) c1
   PEither side q -> do
     tmp <- fresh
     c <- desugarCase tmp q onMatch onFail
     return $ case side of
-      L -> CCase (VVar x) tmp c "_" onFail
-      R -> CCase (VVar x) "_" onFail tmp c
+      L -> CCase () (VVar () x) tmp c "_" onFail
+      R -> CCase () (VVar () x) "_" onFail tmp c
   PNil           -> uncons (PEither L PWild)
   PCons p1 p2    -> uncons (PEither R (PPair p1 p2))
   where
     eq lit = do
       tmp <- fresh
-      return $ CDo tmp (call "_eq" (VGround (GPair (VVar x) lit))) (CIf (VVar tmp) onMatch onFail)
+      return $ CDo () tmp (call "_eq" (VGround () (GPair (VVar () x) lit))) (CIf () (VVar () tmp) onMatch onFail)
     uncons q = do
       tmp <- fresh
       c <- desugarCase tmp q onMatch onFail
-      return $ CDo tmp (call "_uncons" (VVar x)) c
+      return $ CDo () tmp (call "_uncons" (VVar () x)) c
 
 -- mutual recursion as a single rec over the tuple of definitions (Bekic)
 desugarLetRec :: [(Ident, [Pattern], SugaredComp)] -> SugaredComp -> Desugar Computation
@@ -237,7 +237,7 @@ desugarHandler cs = do
     Just rc -> return rc
     Nothing -> do
       tmp <- fresh
-      return $ RetClause tmp (CReturn (VVar tmp))
+      return $ RetClause tmp (CReturn () (VVar () tmp))
   return $ Handler rc' ocs fc
     where
       f (_, ocs, fc) (RC p s) = do
@@ -257,14 +257,14 @@ desugarPattern :: Pattern -> Computation -> Desugar (Ident, Computation)
 desugarPattern PWild c = return ("_", c)
 desugarPattern PUnit c = do
   tmp <- fresh
-  return (tmp, CDo "_" (CReturn (VAnnot (VVar tmp) TUnit)) c)
+  return (tmp, CDo () "_" (CReturn () (VAnnot () (VVar () tmp) TUnit)) c)
 desugarPattern (PVar x) c = return (x, c)
 desugarPattern (PPair p1 p2) c = do
   tmp <- fresh
   (x2, c1) <- desugarPattern p2 c
   (x1, c2) <- desugarPattern p1 c1
-  return (tmp, CDo x1 (call "_fst" (VVar tmp)) $
-               CDo x2 (call "_snd" (VVar tmp)) c2)
+  return (tmp, CDo () x1 (call "_fst" (VVar () tmp)) $
+               CDo () x2 (call "_snd" (VVar () tmp)) c2)
 desugarPattern _ _ = throwError "Refutable pattern in binding position"
 
 desugarArguments :: [Pattern] -> Computation -> Desugar Computation
@@ -272,7 +272,7 @@ desugarArguments [] c = return c
 desugarArguments (p:ps) c = do
   c1 <- desugarArguments ps c
   (x, c2) <- desugarPattern p c1
-  return (CReturn (VFun x c2))
+  return (CReturn () (VFun () x c2))
 
 desugarValueType :: ValueType -> Desugar ValueType
 desugarValueType = \case

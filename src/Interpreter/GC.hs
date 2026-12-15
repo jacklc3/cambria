@@ -40,26 +40,26 @@ markValue marked = \case
 
 markSyntax :: Live -> Set.Set Ident -> Env -> Value -> Live
 markSyntax marked bound env@(Env m) = \case
-  VGround g    -> foldMap (markSyntax marked bound env) g
-  VVar x
+  VGround _ g  -> foldMap (markSyntax marked bound env) g
+  VVar _ x
     | x `Set.member` bound -> mempty
     | otherwise            -> foldMap (markValue marked) (Map.lookup x m)
-  VAnnot a _   -> markSyntax marked bound env a
-  VFun x c     -> markComp marked (Set.insert x bound) env c
-  VRec g x c   -> markComp marked (Set.insert g (Set.insert x bound)) env c
-  VHandler h   -> markHandler marked bound env h
+  VAnnot _ a _ -> markSyntax marked bound env a
+  VFun _ x c   -> markComp marked (Set.insert x bound) env c
+  VRec _ g x c -> markComp marked (Set.insert g (Set.insert x bound)) env c
+  VHandler _ h -> markHandler marked bound env h
 
 markComp :: Live -> Set.Set Ident -> Env -> Computation -> Live
 markComp marked bound env = \case
-  CReturn a           -> mv bound a
-  COp _ a             -> mv bound a
-  CDo x c1 c2         -> mc bound c1 <> mc (Set.insert x bound) c2
-  CIf a c1 c2         -> mv bound a <> mc bound c1 <> mc bound c2
-  CCase a x1 c1 x2 c2 -> mv bound a <> mc (Set.insert x1 bound) c1 <> mc (Set.insert x2 bound) c2
-  CApp a b            -> mv bound a <> mv bound b
-  CHandle a _ c       -> mv bound a <> mc bound c
-  CEffect _ _ c       -> mc bound c
-  CAnnot c _          -> mc bound c
+  CReturn _ a           -> mv bound a
+  COp _ _ a             -> mv bound a
+  CDo _ x c1 c2         -> mc bound c1 <> mc (Set.insert x bound) c2
+  CIf _ a c1 c2         -> mv bound a <> mc bound c1 <> mc bound c2
+  CCase _ a x1 c1 x2 c2 -> mv bound a <> mc (Set.insert x1 bound) c1 <> mc (Set.insert x2 bound) c2
+  CApp _ a b            -> mv bound a <> mv bound b
+  CHandle _ a _ c       -> mv bound a <> mc bound c
+  CEffect _ _ _ c       -> mc bound c
+  CAnnot _ c _          -> mc bound c
   where
     mv b = markSyntax marked b env
     mc b = markComp marked b env

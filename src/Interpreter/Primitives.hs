@@ -3,7 +3,7 @@ module Interpreter.Primitives where
 import qualified Data.Map as Map
 import Data.Unique (hashUnique)
 
-import Syntax.Core hiding (Value(..))
+import Syntax.Core hiding (Value, Value'(..))
 import Interpreter.Value
 import Primitives (aliases)
 

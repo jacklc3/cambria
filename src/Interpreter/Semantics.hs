@@ -26,9 +26,9 @@ instance Show Result where
 
 eval :: Env -> R.Cont -> Computation -> Result
 eval env k = \case
-  CReturn v ->
+  CReturn _ v ->
     resume k (evalValue env v)
-  CApp f v ->
+  CApp _ f v ->
     case evalValue env f of
       R.VClosure x c cEnv ->
         let newEnv = def x (evalValue env v) cEnv
@@ -39,21 +39,21 @@ eval env k = \case
       R.VCont k'   -> resume (k' ++ k) (evalValue env v)
       R.VPrim prim -> resume k $! prim (evalValue env v)
       _            -> error $ "Non-function in application: " ++ show f
-  CIf b c1 c2 ->
+  CIf _ b c1 c2 ->
     case evalValue env b of
       R.VGround (GBool True)  -> eval env k c1
       R.VGround (GBool False) -> eval env k c2
       v                       -> error $ "Non-boolean in if condition: " ++ show v
-  CCase e x1 c1 x2 c2 ->
+  CCase _ e x1 c1 x2 c2 ->
     case evalValue env e of
       R.VGround (GEither L v) -> eval (def x1 v env) k c1
       R.VGround (GEither R v) -> eval (def x2 v env) k c2
       v                       -> error $ "Non-either in case analysis: " ++ show v
-  CDo x c1 c2 ->
+  CDo _ x c1 c2 ->
     eval env (R.FDo x c2 env : k) c1
-  CEffect _ _ c -> eval env k c
-  CAnnot c _ -> eval env k c
-  COp op v ->
+  CEffect _ _ _ c -> eval env k c
+  CAnnot _ c _ -> eval env k c
+  COp _ op v ->
     dispatch [] k
     where
       dispatch inner (fr@(R.FHandle h henv) : outer)
@@ -62,7 +62,7 @@ eval env k = \case
             in  eval newEnv outer cop
       dispatch inner (fr : outer) = dispatch (fr : inner) outer
       dispatch _ [] = Impure op (evalValue env v) k
-  CHandle hv _ c ->
+  CHandle _ hv _ c ->
     case evalValue env hv of
       R.VHandlerClosure h henv -> case finClause h of
         Just (FinClause x c') ->
@@ -82,9 +82,9 @@ resume k v =
 
 evalValue :: Env -> Value -> R.Value
 evalValue env = \case
-  VVar x      -> find x env
-  VGround g   -> R.VGround (fmap (evalValue env) g)
-  VFun x c    -> R.VClosure x c env
-  VRec f x c  -> R.VRecClosure f x c env
-  VHandler h  -> R.VHandlerClosure h env
-  VAnnot v _  -> evalValue env v
+  VVar _ x     -> find x env
+  VGround _ g  -> R.VGround (fmap (evalValue env) g)
+  VFun _ x c   -> R.VClosure x c env
+  VRec _ f x c -> R.VRecClosure f x c env
+  VHandler _ h -> R.VHandlerClosure h env
+  VAnnot _ v _ -> evalValue env v

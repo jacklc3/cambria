@@ -101,39 +101,39 @@ fromCore = comp (Scope mempty mempty False)
 
 comp :: Scope -> Typed -> Comp
 comp sc c = case c of
-  CEffect' _ _ _ c' -> comp sc c'
-  CAnnot' _ c' _    -> comp sc c'
+  CEffect _ _ _ c' -> comp sc c'
+  CAnnot _ c' _    -> comp sc c'
   _ -> Comp (isPure || syntactic) s
   where
     isPure = (inPure sc || pureRow sc (compAnnotation c)) && not performs
     inner  = sc { inPure = isPure }
     performs = case c of
-      COp' {} -> True
+      COp {} -> True
       _       -> False
     (s, syntactic) = case c of
-      CReturn' _ v -> (Return (value sc v), True)
-      COp' _ o v   -> (Perform o (value sc v), False)
-      CDo' _ x c1 c2 ->
+      CReturn _ v -> (Return (value sc v), True)
+      COp _ o v   -> (Perform o (value sc v), False)
+      CDo _ x c1 c2 ->
         let c1' = comp inner c1
             c2' = comp (bind x (value' c1) inner) c2
         in  (Do x c1' c2', isDirect c1' && isDirect c2')
-      CIf' _ v c1 c2 ->
+      CIf _ v c1 c2 ->
         let c1' = comp inner c1
             c2' = comp inner c2
         in  (If (value sc v) c1' c2', isDirect c1' && isDirect c2')
-      CCase' _ v x1 c1 x2 c2 ->
+      CCase _ v x1 c1 x2 c2 ->
         let (tl, tr) = case typeOf v of
               TEither a b -> (a, b)
               t           -> (t, t)
             c1' = comp (bind x1 tl inner) c1
             c2' = comp (bind x2 tr inner) c2
         in  (Case (value sc v) x1 c1' x2 c2', isDirect c1' && isDirect c2')
-      CApp' _ f v -> (App (value sc f) (value sc v), primitive f)
-      CHandle' _ h _ c' -> (Handle (value sc h) (comp (enter sc) c'), False)
+      CApp _ f v -> (App (value sc f) (value sc v), primitive f)
+      CHandle _ h _ c' -> (Handle (value sc h) (comp (enter sc) c'), False)
       _ -> error "comp: effect and annotation nodes are removed above"
     value' = Core.value . compAnnotation
     primitive = \case
-      VVar' _ x -> not (x `Set.member` bound sc)
+      VVar _ x -> not (x `Set.member` bound sc)
       _         -> False
 
 typeOf :: Value' CompType -> ValueType
@@ -141,15 +141,15 @@ typeOf = Core.value . valueAnnotation
 
 value :: Scope -> Value' CompType -> Value
 value sc v = case v of
-  VGround' _ g  -> Lit (fmap (value sc) g)
-  VVar' _ x     -> Var x
-  VFun' _ x c   -> Fun x (comp (bind x (argType v) (enter sc)) c)
+  VGround _ g -> Lit (fmap (value sc) g)
+  VVar _ x    -> Var x
+  VFun _ x c  -> Fun x (comp (bind x (argType v) (enter sc)) c)
   -- The recursive variable is left out of rows: it denotes this function, whose row is the body's.
-  VRec' _ f x c ->
+  VRec _ f x c ->
     let sc' = bind x (argType v) (enter sc)
     in  Rec f x (comp sc' { bound = Set.insert f (bound sc') } c)
-  VHandler' _ h -> Handler (handler (enter sc) (typeOf v) h)
-  VAnnot' _ v' _ -> value sc v'
+  VHandler _ h -> Handler (handler (enter sc) (typeOf v) h)
+  VAnnot _ v' _ -> value sc v'
   where
     argType u = case typeOf u of
       TFun a _ -> a
@@ -189,77 +189,77 @@ resumptionOf x r c
 -- r is used other than as the function of a call, or inside a function or handler that may outlive the clause.
 escapes :: Ident -> Typed -> Bool
 escapes r = \case
-  CReturn' _ v           -> mentions v
-  COp' _ _ v             -> mentions v
-  CDo' _ x c1 c2         -> escapes r c1 || (x /= r && escapes r c2)
-  CIf' _ v c1 c2         -> mentions v || escapes r c1 || escapes r c2
-  CCase' _ v x1 c1 x2 c2 -> mentions v || (x1 /= r && escapes r c1) || (x2 /= r && escapes r c2)
-  CApp' _ f v            -> called f || mentions v
-  CHandle' _ h _ c       -> mentions h || escapes r c
-  CEffect' _ _ _ c       -> escapes r c
-  CAnnot' _ c _          -> escapes r c
+  CReturn _ v           -> mentions v
+  COp _ _ v             -> mentions v
+  CDo _ x c1 c2         -> escapes r c1 || (x /= r && escapes r c2)
+  CIf _ v c1 c2         -> mentions v || escapes r c1 || escapes r c2
+  CCase _ v x1 c1 x2 c2 -> mentions v || (x1 /= r && escapes r c1) || (x2 /= r && escapes r c2)
+  CApp _ f v            -> called f || mentions v
+  CHandle _ h _ c       -> mentions h || escapes r c
+  CEffect _ _ _ c       -> escapes r c
+  CAnnot _ c _          -> escapes r c
   where
     mentions = valueMentions r
     called = \case
-      VVar' _ _ -> False
+      VVar _ _ -> False
       f         -> mentions f
 
 -- The most calls of r on any path.
 resumes :: Ident -> Typed -> Int
 resumes r = \case
-  CApp' _ (VVar' _ y) _ | y == r -> 1
-  CDo' _ x c1 c2         -> resumes r c1 + (if x == r then 0 else resumes r c2)
-  CIf' _ _ c1 c2         -> max (resumes r c1) (resumes r c2)
-  CCase' _ _ x1 c1 x2 c2 -> max (if x1 == r then 0 else resumes r c1) (if x2 == r then 0 else resumes r c2)
-  CHandle' _ _ _ c       -> resumes r c
-  CEffect' _ _ _ c       -> resumes r c
-  CAnnot' _ c _          -> resumes r c
+  CApp _ (VVar _ y) _ | y == r -> 1
+  CDo _ x c1 c2         -> resumes r c1 + (if x == r then 0 else resumes r c2)
+  CIf _ _ c1 c2         -> max (resumes r c1) (resumes r c2)
+  CCase _ _ x1 c1 x2 c2 -> max (if x1 == r then 0 else resumes r c1) (if x2 == r then 0 else resumes r c2)
+  CHandle _ _ _ c       -> resumes r c
+  CEffect _ _ _ c       -> resumes r c
+  CAnnot _ c _          -> resumes r c
   _                      -> 0
 
 -- Every path ends in a call of r, and r occurs nowhere else.
 tailCalls :: Ident -> Typed -> Bool
 tailCalls r = \case
-  CApp' _ (VVar' _ y) v | y == r -> not (valueMentions r v)
-  CDo' _ x c1 c2         -> not (compMentions r c1) && x /= r && tailCalls r c2
-  CIf' _ v c1 c2         -> not (valueMentions r v) && tailCalls r c1 && tailCalls r c2
-  CCase' _ v x1 c1 x2 c2 -> not (valueMentions r v) && x1 /= r && x2 /= r && tailCalls r c1 && tailCalls r c2
-  CEffect' _ _ _ c       -> tailCalls r c
-  CAnnot' _ c _          -> tailCalls r c
+  CApp _ (VVar _ y) v | y == r -> not (valueMentions r v)
+  CDo _ x c1 c2         -> not (compMentions r c1) && x /= r && tailCalls r c2
+  CIf _ v c1 c2         -> not (valueMentions r v) && tailCalls r c1 && tailCalls r c2
+  CCase _ v x1 c1 x2 c2 -> not (valueMentions r v) && x1 /= r && x2 /= r && tailCalls r c1 && tailCalls r c2
+  CEffect _ _ _ c       -> tailCalls r c
+  CAnnot _ c _          -> tailCalls r c
   _                      -> False
 
 tailReturns :: Ident -> Typed -> Typed
 tailReturns r = \case
-  CApp' a (VVar' _ y) v | y == r -> CReturn' a v
-  CDo' a x c1 c2         -> CDo' a x c1 (tailReturns r c2)
-  CIf' a v c1 c2         -> CIf' a v (tailReturns r c1) (tailReturns r c2)
-  CCase' a v x1 c1 x2 c2 -> CCase' a v x1 (tailReturns r c1) x2 (tailReturns r c2)
-  CEffect' a o ar c      -> CEffect' a o ar (tailReturns r c)
-  CAnnot' a c t          -> CAnnot' a (tailReturns r c) t
+  CApp a (VVar _ y) v | y == r -> CReturn a v
+  CDo a x c1 c2         -> CDo a x c1 (tailReturns r c2)
+  CIf a v c1 c2         -> CIf a v (tailReturns r c1) (tailReturns r c2)
+  CCase a v x1 c1 x2 c2 -> CCase a v x1 (tailReturns r c1) x2 (tailReturns r c2)
+  CEffect a o ar c      -> CEffect a o ar (tailReturns r c)
+  CAnnot a c t          -> CAnnot a (tailReturns r c) t
   c                      -> c
 
 valueMentions :: Ident -> Value' a -> Bool
 valueMentions r = \case
-  VGround' _ g   -> any (valueMentions r) g
-  VVar' _ y      -> y == r
-  VFun' _ x c    -> x /= r && compMentions r c
-  VRec' _ f x c  -> f /= r && x /= r && compMentions r c
-  VHandler' _ (Core.Handler (RetClause xr cr) ocs fc) ->
+  VGround _ g  -> any (valueMentions r) g
+  VVar _ y     -> y == r
+  VFun _ x c   -> x /= r && compMentions r c
+  VRec _ f x c -> f /= r && x /= r && compMentions r c
+  VHandler _ (Core.Handler (RetClause xr cr) ocs fc) ->
     (xr /= r && compMentions r cr)
     || or [ x /= r && k /= r && compMentions r c | (_, Core.OpClause x k c) <- ocs ]
     || or [ xf /= r && compMentions r cf | Just (FinClause xf cf) <- [fc] ]
-  VAnnot' _ v _  -> valueMentions r v
+  VAnnot _ v _ -> valueMentions r v
 
 compMentions :: Ident -> Computation' a -> Bool
 compMentions r = \case
-  CReturn' _ v           -> valueMentions r v
-  COp' _ _ v             -> valueMentions r v
-  CDo' _ x c1 c2         -> compMentions r c1 || (x /= r && compMentions r c2)
-  CIf' _ v c1 c2         -> valueMentions r v || compMentions r c1 || compMentions r c2
-  CCase' _ v x1 c1 x2 c2 -> valueMentions r v || (x1 /= r && compMentions r c1) || (x2 /= r && compMentions r c2)
-  CApp' _ f v            -> valueMentions r f || valueMentions r v
-  CHandle' _ h _ c       -> valueMentions r h || compMentions r c
-  CEffect' _ _ _ c       -> compMentions r c
-  CAnnot' _ c _          -> compMentions r c
+  CReturn _ v           -> valueMentions r v
+  COp _ _ v             -> valueMentions r v
+  CDo _ x c1 c2         -> compMentions r c1 || (x /= r && compMentions r c2)
+  CIf _ v c1 c2         -> valueMentions r v || compMentions r c1 || compMentions r c2
+  CCase _ v x1 c1 x2 c2 -> valueMentions r v || (x1 /= r && compMentions r c1) || (x2 /= r && compMentions r c2)
+  CApp _ f v            -> valueMentions r f || valueMentions r v
+  CHandle _ h _ c       -> valueMentions r h || compMentions r c
+  CEffect _ _ _ c       -> compMentions r c
+  CAnnot _ c _          -> compMentions r c
 
 operations :: Comp -> Set.Set Op
 operations (Comp _ s) = case s of
