@@ -65,8 +65,8 @@ extendParams :: Map.Map Ident ValueType -> Infer a -> Infer a
 extendParams rho = local (\env -> env { params = rho `Map.union` params env })
 
 -- A type written in the program, with its parameters renamed to the fresh ones they stand for.
-written :: Substitutable a => a -> Infer a
-written t = do
+renameParams :: Substitutable a => a -> Infer a
+renameParams t = do
   rho <- asks params
   return (apply (Parameter rho) t)
 
@@ -124,13 +124,13 @@ inferComp = \case
   CEffect _ op ar c -> do
     c' <- inferComp c
     let tc = compAnnotation c'
-    ar0 <- written ar
+    ar0 <- renameParams ar
     t <- case Map.lookup op (effectOps (effects tc)) of
       Just ar' -> unify ar0 ar' >> applySubst tc
       Nothing -> return tc
     return $ CEffect t op ar c'
   CHandle _ v sigma c -> do
-    sig <- written (Map.fromList sigma)
+    sig <- renameParams (Map.fromList sigma)
     let badInst = Map.keysSet sig `Set.intersection` free PV sig
     unless (Set.null badInst) $ throwError
       $ "Parameter witnesses mention bound parameters: " ++ show (Set.toList badInst)
@@ -166,7 +166,7 @@ inferComp = \case
     return $ CHandle tOut' v' sigma c'
   CAnnot _ c t -> do
     c' <- inferComp c
-    unify (compAnnotation c') =<< written t
+    unify (compAnnotation c') =<< renameParams t
     t' <- applySubst (compAnnotation c')
     return $ CAnnot t' c' t
 
@@ -236,7 +236,7 @@ inferValue = \case
     return $ VHandler t (Handler (RetClause xr cr') (reverse ocs) fc')
   VAnnot _ v t -> do
     v' <- inferValue v
-    t0 <- written t
+    t0 <- renameParams t
     unify (typeOf v') t0
     t' <- applySubst t0
     return $ VAnnot t' v' t
