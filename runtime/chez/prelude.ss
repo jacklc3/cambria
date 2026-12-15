@@ -12,7 +12,8 @@
 ;; text is the handler's Show output, which the interpreter prints; ops holds #(index kind clause) per
 ;; operation. native is #f, or the handler with its state in a slot of its frame (Native in Compiler.IR).
 (define-record-type cb-handler (fields text ret ops fin native))
-;; ret and each clause take the state after their argument. mode is applied (start is a thunk for the
+;; ret and each clause take the state after their argument, except a clause that keeps the state,
+;; whose kind ends in -kept and which is an ordinary in-place clause. mode is applied (start is a thunk for the
 ;; initial state) or supplied (start maps the value the handle is applied to to the initial state, or
 ;; is #f for the value itself); after, if any, runs once on the result.
 (define-record-type cb-native (fields ret ops mode start after))
@@ -548,15 +549,15 @@
 (define-record-type cb-under (parent cb-elem) (fields k owner))
 ;; The elements of the list start up to the cell stop, standing as one element; bottom is the
 ;; evidence directly below them.
-(define-record-type cb-slice (parent cb-elem) (fields start stop bottom))
+(define-record-type cb-slice (parent cb-elem) (sealed #t) (fields start stop bottom))
 ;; A frame of a native handler, with the state of this copy of the frame. The copy's evidence reads and
 ;; writes its own state, so the resumptions of a capture after the first reinstate new copies rather
 ;; than share it, and the frames inside get evidence for the new copies. A slice in the continuation
 ;; never holds one.
-(define-record-type cb-sframe (parent cb-frame) (fields (mutable state)))
+(define-record-type cb-sframe (parent cb-frame) (sealed #t) (fields (mutable state)))
 ;; The operation suspended by an in-place clause of the native frame frame. The clause returns the
 ;; value and the new state of frame as a pair.
-(define-record-type cb-sunder (parent cb-under) (fields frame))
+(define-record-type cb-sunder (parent cb-under) (sealed #t) (fields frame))
 ;; A native frame in a captured continuation, with its state and outer continuation at the capture.
 (define-record-type cb-saved (fields frame state k))
 
@@ -588,6 +589,8 @@
 (define (cb-state-entry kind clause frame below i)
   (case kind
     [(general) (lambda (v k mk) (cb-yield frame i clause v k mk))]
+    [(pure-kept) (cb-entry 'pure clause (cb-frame-marker frame) below i)]
+    [(inplace-kept) (cb-entry 'inplace clause (cb-frame-marker frame) below i)]
     [(pure) (lambda (v k mk)
               (let-values ([(x s) (clause v (cb-sframe-state frame))])
                 (cb-sframe-state-set! frame s)
@@ -641,13 +644,13 @@
 (define (cb-return v mk)
   (let ([e (car mk)])
     (cond
-      [(cb-sframe? e)
-       ((cb-native-ret (cb-handler-native (cb-frame-handler e))) v (cb-sframe-state e) (cb-frame-k e) (cdr mk))]
-      [(cb-frame? e) ((cb-handler-ret (cb-frame-handler e)) v (cb-frame-k e) (cdr mk))]
       [(cb-sunder? e)
        (cb-sframe-state-set! (cb-sunder-frame e) (cb-pair-snd v))
        ((cb-under-k e) (cb-pair-fst v) (cdr mk))]
       [(cb-under? e) ((cb-under-k e) v (cdr mk))]
+      [(cb-sframe? e)
+       ((cb-native-ret (cb-handler-native (cb-frame-handler e))) v (cb-sframe-state e) (cb-frame-k e) (cdr mk))]
+      [(cb-frame? e) ((cb-handler-ret (cb-frame-handler e)) v (cb-frame-k e) (cdr mk))]
       [else (cb-return v (cb-unslice mk))])))
 
 ;; inner lists the elements walked, outermost first; they become one slice ending at frame.
@@ -664,7 +667,7 @@
 ;; unchanged through a slice that holds no handler for it, so the walk steps over such a slice whole.
 ;; The states of native frames are saved at the capture, and each resumption starts from them.
 (define (cb-yield target i clause v k mk)
-  (let walk ([mk mk] [inner '()])
+  (let walk ([mk mk] [inner '()] [native #f])
     (let ([e (car mk)])
       (cond
         [(and (cb-frame? e) (or (eq? e target) (eq? (cb-frame-marker e) target)))
@@ -673,13 +676,33 @@
             (clause v (cb-sframe-state e) (cb-own-resumption k e) (cb-frame-k e) (cdr mk))]
            [(cb-sframe? e)
             (clause v (cb-sframe-state e) (cb-saved-resumption k inner e) (cb-frame-k e) (cdr mk))]
-           [(exists (lambda (x) (or (cb-sframe? x) (cb-sunder? x))) inner)
-            (clause v (cb-saved-resumption k inner e) (cb-frame-k e) (cdr mk))]
-           [else (clause v (cb-resumption k (cb-pack inner e) e) (cb-frame-k e) (cdr mk))])]
+           [(not native) (clause v (cb-resumption k (cb-pack inner e) e) (cb-frame-k e) (cdr mk))]
+           [(and (null? (cdr inner)) (cb-sframe? (car inner)))
+            (clause v (cb-one-resumption k (car inner) e) (cb-frame-k e) (cdr mk))]
+           [else (clause v (cb-saved-resumption k inner e) (cb-frame-k e) (cdr mk))])]
         [(and (cb-slice? e)
               (not (eq? (vector-ref (cb-elem-ev e) i) (vector-ref (cb-slice-bottom e) i))))
-         (walk (cb-unslice mk) inner)]
-        [else (walk (cdr mk) (cons e inner))]))))
+         (walk (cb-unslice mk) inner native)]
+        [else (walk (cdr mk) (cons e inner) (or native (cb-sframe? e) (cb-sunder? e)))]))))
+
+;; cb-saved-resumption for a capture whose only inner element is the native frame s.
+(define (cb-one-resumption k s frame)
+  (let ([state (cb-sframe-state s)] [sk (cb-frame-k s)] [owned #t])
+    (letrec ([self
+              (case-lambda
+                [(v k2 mk2)
+                 (if (and owned (eq? (cb-elem-ev (car mk2)) (cb-frame-below frame)))
+                     (begin
+                       (set! owned #f)
+                       (cb-sframe-state-set! s state)
+                       (cb-frame-k-set! s sk)
+                       (k v (cons s (cons (make-cb-frame (cb-elem-ev frame) (cb-frame-marker frame) (cb-frame-handler frame)
+                                                         k2 (cb-frame-below frame))
+                                          mk2))))
+                     (let ([mk (cons (cb-remake-frame frame k2 mk2) mk2)])
+                       (k v (cons (cb-make-sframe (cb-frame-handler s) (cb-frame-marker s) sk mk state) mk))))]
+                [(v) (self v cb-id cb-pure-mk)])])
+      self)))
 
 ;; inner lists the elements walked, outermost first; the result lists them flattened, outermost first.
 (define (cb-snapshot inner)

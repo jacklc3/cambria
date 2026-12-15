@@ -161,7 +161,7 @@ nativeForm ix n = call "make-cb-native"
         , maybe none (\(r, c) -> lambda [var s0, var r, k, mk] (comp ix c)) rest )
 
 -- A native clause takes the state after its argument. A tail-resumptive one returns the value it
--- resumes with and the new state: as two values when its body is direct.
+-- resumes with and the new state, as two values when its body is direct, unless it keeps the state.
 stateClause :: Indices -> StateClause -> SExpr
 stateClause ix sc = call "vector" [Atom (show (ix Map.! stateOp sc)), sym tag, proc]
   where
@@ -169,6 +169,9 @@ stateClause ix sc = call "vector" [Atom (show (ix Map.! stateOp sc)), sym tag, p
     s = var (stateVar sc)
     c = stateBody sc
     (tag, proc) = case stateResumption sc of
+      TailResumptive
+        | stateKept sc, isDirect c -> ("pure-kept", lambda [x] (direct ix c))
+        | stateKept sc             -> ("inplace-kept", lambda [x, k, mk] (comp ix c))
       TailResumptive
         | isDirect c -> ("pure", lambda [x, s] (stateTails ix c))
         | otherwise  -> ("inplace", lambda [x, s, k, mk] (comp ix c))

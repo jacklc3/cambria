@@ -65,13 +65,15 @@ data Native = Native
   }
 
 -- The body resumes by calling cont on a pair of the value and the new state; a tail-resumptive
--- body instead returns that pair.
+-- body instead returns that pair. When the state is kept, the body is tail-resumptive, never reads
+-- the state and returns only the value.
 data StateClause = StateClause
   { stateOp         :: Op
   , stateArg        :: Ident
   , stateVar        :: Ident
   , stateCont       :: Ident
   , stateResumption :: Resumption
+  , stateKept       :: Bool
   , stateBody       :: Comp
   }
 

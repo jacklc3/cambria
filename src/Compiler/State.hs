@@ -86,7 +86,7 @@ nativeComps n = do
 recognize :: Handler -> Fresh (Maybe Native)
 recognize h = do
   sr <- fresh
-  ss <- mapM (const ((,) <$> fresh <*> fresh)) (opClauses h)
+  ss <- mapM (const fresh) (opClauses h)
   return $ do
     st <- startOf (finClause h)
     let (xr, cr) = retClause h
@@ -95,19 +95,17 @@ recognize h = do
     return (Native (xr, sr, cr') scs st)
 
 -- The IR's tail-resumptive clauses already return the value they resume with.
-stateClause :: (Ident, Ident) -> OpClause -> Maybe StateClause
-stateClause (s, r) oc
+stateClause :: Ident -> OpClause -> Maybe StateClause
+stateClause s oc
   | resumption oc == TailResumptive =
-      let b = body oc
-      in  Just (StateClause (op oc) (arg oc) s (cont oc) TailResumptive
-                 (Comp (isDirect b) (Do r b (Comp True (Return (Lit (GPair (Var r) (Var s))))))))
-stateClause (s, _) oc = do
+      Just (StateClause (op oc) (arg oc) s (cont oc) TailResumptive True (body oc))
+stateClause s oc = do
   let k = cont oc
   b <- carrier (Just k) s (body oc)
   let kind | tailCalls k b = TailResumptive
            | otherwise     = Many
       b' = if kind == TailResumptive then tailReturns k b else b
-  return (StateClause (op oc) (arg oc) s k kind b')
+  return (StateClause (op oc) (arg oc) s k kind False b')
 
 startOf :: Maybe (Ident, Comp) -> Maybe Start
 startOf = \case
