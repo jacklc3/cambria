@@ -27,8 +27,8 @@ implementations = Map.fromList
   , prim "=="     $ \(VGround (GPair x y)) -> bool (x == y)
   , prim "/="     $ \(VGround (GPair x y)) -> bool (x /= y)
   , prim "hash"   $ \(VName a) -> VGround $ GString $ show $ hashUnique a
-  , ("fst",     derive "_x" "_")
-  , ("snd",     derive "_" "_x")
+  , ("fst",     projection "_x" "_")
+  , ("snd",     projection "_" "_x")
   , prim "insert"
       $ \(VGround (GPair (VGround (GPair k v)) (VMap m))) -> VMap ((k, v) : filter (\(k', _) -> k' /= k) m)
   , prim "remove"
@@ -70,7 +70,7 @@ implementations = Map.fromList
     ints  f (VGround (GPair (VGround (GInt x)) (VGround (GInt y))))   = f x y
     bools f (VGround (GPair (VGround (GBool x)) (VGround (GBool y)))) = f x y
     prim name f = (name, VPrim f)
-    derive x1 x2 =
+    projection x1 x2 =
       VClosure "_p" (C.CCasePair (C.VVar "_p") x1 x2 (C.CReturn (C.VVar "_x"))) (Env mempty)
 
 initialEnv :: Env
