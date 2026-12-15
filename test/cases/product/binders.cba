@@ -1,0 +1,14 @@
+-- Pair patterns in fun, rec, do, let and handler clause binders.
+-- @expect-type: (Int * Str)!{}
+-- @expect-value: Pure: (66, "ok")
+effect !swap : Int * Str ~> Str * Int.
+let add (x, y) = x + y in
+let rec count (n, acc) = if n == 0 then return acc else count (n - 1, acc + 1) in
+do (a, (b, _)) <- return (add (1, 2), (count (3, 0), ())) in
+let ((c, d), e) = ((10, 20), 30) in
+with handler {
+  return (s, i) -> return (i, s),
+  swap (i, s) k -> k (s, i)
+} handle
+do (s, i) <- !swap (a + b + c + d + e, "ok") in
+return (s, i)

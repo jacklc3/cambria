@@ -1,0 +1,3 @@
+-- The scrutinee of a pair case must be a pair.
+-- @expect-error: Type mismatch: Int vs
+case 1 of { (x, y) -> return x }

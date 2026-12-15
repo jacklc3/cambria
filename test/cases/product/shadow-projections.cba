@@ -1,0 +1,6 @@
+-- Shadowing fst and snd does not change what a pair pattern means.
+-- @expect-type: ((Int * Int) * Int)!{}
+-- @expect-value: Pure: ((1, 2), 0)
+let fst p = return 0, snd p = return 0 in
+do (x, y) <- return (1, 2) in
+return ((x, y), fst (x, y))

@@ -1,0 +1,3 @@
+-- A handler value prints pair patterns as product cases.
+-- @expect-value: Pure: handler { return _0 -> case _0 of { (x, _1) -> case _1 of { (_, z) -> return (z, x) } } }
+return handler { return (x, (_, z)) -> return (z, x) }

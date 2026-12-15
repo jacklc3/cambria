@@ -1,0 +1,6 @@
+-- Components of a polymorphic pair stay polymorphic, as under a do binding.
+-- @expect-type: ((Int * Str) * Bool)!{}
+-- @expect-value: Pure: ((1, "s"), True)
+do (f, n) <- return (fun x -> return x, 1) in
+do a <- case (f, n) of { (g, m) -> return (g m, g "s") } in
+return (a, f true)
