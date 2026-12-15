@@ -13,6 +13,9 @@ implementations = Map.fromList
   , prim "-"      $ ints $ \x y -> int (x - y)
   , prim "*"      $ ints $ \x y -> int (x * y)
   , prim "max"    $ ints $ \x y -> int (max x y)
+  -- Forced so that division by zero fails where it is applied, as in compiled code.
+  , prim "div"    $ ints $ \x y -> int $! div x y
+  , prim "mod"    $ ints $ \x y -> int $! mod x y
   , prim "/"
       $ ints $ \x y -> VGround (GDouble (fromIntegral x / fromIntegral y))
   , prim "++"

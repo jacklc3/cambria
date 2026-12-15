@@ -1,0 +1,5 @@
+-- Exact on integers beyond 64 bits, and on exact multiples
+-- @expect-type: ((Int * Int) * (Int * Int))!{}
+-- @expect-value: Pure: ((-3, 0), (-2041694201525630780780247644590609269, 4))
+do big <- 340282366920938463463374607431768211456 * -6 in
+return ((div (-9, 3), mod (-9, 3)), (div (big, 1000), mod (big, 7)))

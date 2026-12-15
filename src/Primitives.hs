@@ -11,6 +11,8 @@ primitives = Map.fromList
   , prim "-"      []        (TPair TInt TInt)   TInt
   , prim "*"      []        (TPair TInt TInt)   TInt
   , prim "max"    []        (TPair TInt TInt)   TInt
+  , prim "div"    []        (TPair TInt TInt)   TInt
+  , prim "mod"    []        (TPair TInt TInt)   TInt
   , prim "/"      []        (TPair TInt TInt)   TDouble
   , prim "++"     []        (TPair TString TString) TString
   , prim "<"      []        (TPair TInt TInt)   TBool

@@ -104,6 +104,7 @@ literalTest a b = case (a, b) of
 implementations :: Map.Map String (Int, String)
 implementations = Map.fromList
   [ ("+", (2, "+")), ("-", (2, "-")), ("*", (2, "*")), ("max", (2, "max")), ("/", (2, "cb-divide"))
+  , ("div", (2, "cb-div")), ("mod", (2, "cb-mod"))
   , ("++", (2, "string-append")), ("<", (2, "<")), (">", (2, ">")), ("<=", (2, "<=")), (">=", (2, ">="))
   , ("&&", (2, "cb-and")), ("||", (2, "cb-or")), ("==", (2, "cb-equal?")), ("/=", (2, "cb-not-equal?"))
   , ("hash", (1, "cb-hash-name")), ("fst", (1, "cb-pair-fst")), ("snd", (1, "cb-pair-snd"))

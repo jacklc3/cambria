@@ -1,0 +1,6 @@
+-- User definitions may shadow the primitives
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (7, 1)
+let div (a, b) = a + b in
+let rec mod (a, b) = if a < b then return a else mod (a - b, b) in
+return (div (3, 4), mod (7, 3))

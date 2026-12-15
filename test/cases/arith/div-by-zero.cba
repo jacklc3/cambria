@@ -1,0 +1,6 @@
+-- Division by zero fails where it is applied, after the print before it, even if unused
+-- @expect-type: Int!{ print : Str ~> Unit }
+!print "before" ;
+do _ <- div (1, 0) in
+!print "after" ;
+return 0

@@ -456,6 +456,9 @@
 
 ;; The implementations of the primitives, which compiled code also calls directly.
 (define (cb-divide x y) (/ (inexact x) (inexact y)))
+;; Haskell's div and mod: floor division, so the remainder takes the divisor's sign.
+(define (cb-mod x y) (if (eqv? y 0) (cb-error "divide by zero") (modulo x y)))
+(define (cb-div x y) (quotient (- x (cb-mod x y)) y))
 (define (cb-and x y) (and x y))
 (define (cb-or x y) (or x y))
 (define (cb-not-equal? x y) (not (cb-equal? x y)))
@@ -487,6 +490,8 @@
    (cons "-" (cb-binary -))
    (cons "*" (cb-binary *))
    (cons "max" (cb-binary max))
+   (cons "div" (cb-binary cb-div))
+   (cons "mod" (cb-binary cb-mod))
    (cons "/" (cb-binary cb-divide))
    (cons "++" (cb-binary string-append))
    (cons "<" (cb-binary <))
