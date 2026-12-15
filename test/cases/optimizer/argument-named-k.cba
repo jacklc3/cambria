@@ -1,0 +1,9 @@
+-- A clause whose argument has the continuation's name: the argument shadows it, as in the interpreter.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 42
+with handler {
+  return x -> return x,
+  app k k -> k 1
+} handle
+do r <- !app (fun n -> return (n + 41)) in
+return (r * 2)

@@ -1,0 +1,9 @@
+-- Names rebound in inner scopes stay distinct after values are substituted and calls reduced.
+-- @expect-type: (Int * (Int * Int))!{}
+-- @expect-value: Pure: (111, (11, 1))
+let x = 1 in
+let f = fun y -> let x = y + 10 in return (x, y) in
+do p <- f x in
+let x = fst p in
+let g = fun x -> return (x, p) in
+g (x + 100)

@@ -56,12 +56,32 @@ direct ix c@(Comp d s)
 -- A primitive with an implementation in the prelude calls it, without building the argument pair.
 apply :: Indices -> Value -> Value -> SExpr
 apply ix f v = case f of
+  Prim p | Just eq <- Map.lookup (Map.findWithDefault p p aliases) equalities
+         , Lit (GPair a b) <- v
+         , Just test <- literalTest a b ->
+    eq (test [value ix a, value ix b])
   Prim p | Just (arity, impl) <- Map.lookup (Map.findWithDefault p p aliases) implementations ->
     case (arity, v) of
       (1, _)               -> call impl [value ix v]
       (_, Lit (GPair a b)) -> call impl [value ix a, value ix b]
       _ -> let s = Atom "s" in let1 [(s, value ix v)] (call impl [call "cb-pair-fst" [s], call "cb-pair-snd" [s]])
   _ -> List [value ix f, value ix v]
+
+-- Equality with a literal of a type whose values cb-equal? compares by one Scheme predicate.
+equalities :: Map.Map String (SExpr -> SExpr)
+equalities = Map.fromList [("==", id), ("/=", \e -> call "not" [e])]
+
+literalTest :: Value -> Value -> Maybe ([SExpr] -> SExpr)
+literalTest a b = case (a, b) of
+  (Lit g, _) -> test g
+  (_, Lit g) -> test g
+  _          -> Nothing
+  where
+    test = \case
+      GInt _    -> Just (call "=")
+      GBool _   -> Just (call "eq?")
+      GString _ -> Just (call "string=?")
+      _         -> Nothing
 
 implementations :: Map.Map String (Int, String)
 implementations = Map.fromList

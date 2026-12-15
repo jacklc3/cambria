@@ -1,0 +1,11 @@
+-- Branches on literal booleans and sums, and projections of literal pairs, inside effectful code.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 8
+with handler { ask _ k -> k 5 } handle
+let p = (1, (2, 3)) in
+let s = inr (fst p) in
+do a <- if true then !ask () else return 0 in
+case s of {
+  inl _ -> return 0,
+  inr v -> return (a + v + fst (snd p))
+}

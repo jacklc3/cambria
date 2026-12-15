@@ -1,0 +1,13 @@
+-- A function used once and a let-bound value inlined into code resumed twice.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 10011102
+let pick = fun u -> !decide u in
+let base = 10 in
+with handler {
+  return x -> return (fst x * 100 + snd x),
+  decide _ k -> do a <- k true in do b <- k false in return (a * 10000 + b)
+} handle
+do c <- pick () in
+do n <- if c then return base else return (base + 1) in
+do m <- if c then return 1 else return 2 in
+return (n, m)

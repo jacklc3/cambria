@@ -72,6 +72,7 @@ common compiler
     Inference.Effects
     Compiler.IR
     Compiler.Scheme
+    Compiler.Optimize
     Compiler.CPS
     Compiler.Compile
     Compiler.Chez
