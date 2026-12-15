@@ -1,0 +1,21 @@
+-- Count the solutions to n-queens by resuming pick once per row
+-- cf. effect-handlers-bench nqueens
+let n = 5 in
+let rec safe (queen, (diag, xs)) = case xs of {
+  []      -> return true,
+  q :: qs -> if queen /= q && queen /= q + diag && queen /= q - diag
+             then safe (queen, (diag + 1, qs)) else return false
+} in
+let rec place (size, column) =
+  if column == 0 then return []
+  else do rest <- place (size, column - 1) in
+       do next <- !pick size in
+       if safe (next, (1, rest)) then next :: rest else !fail () in
+with handler {
+  return _    -> return 1,
+  fail _ _    -> return 0,
+  pick size k ->
+    let rec loop (i, a) =
+      if i == size then a + k i else loop (i + 1, a + k i) in
+    loop (1, 0)
+} handle place (n, n)

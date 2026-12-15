@@ -1,0 +1,12 @@
+-- Product of a 1001-element list ending in 0, aborting at the 0, n times
+-- cf. effect-handlers-bench product_early
+let n = 5 in
+let rec product xs = case xs of {
+  []      -> return 0,
+  y :: ys -> if y == 0 then !done 0 else y * product ys
+} in
+let rec enumerate i = if i < 0 then return [] else i :: enumerate (i - 1) in
+let runProduct xs = with handler { done r _ -> return r } handle product xs in
+do xs <- enumerate 1000 in
+let rec loop (i, a) = if i == 0 then return a else loop (i - 1, a + runProduct xs) in
+loop (n, 0)

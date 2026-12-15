@@ -1,0 +1,22 @@
+-- Parse a simulated file of n lines of dollars, emitting each line's count to a summing handler
+-- cf. effect-handlers-bench parsing_dollars; !read is !getc since read is a built-in operation
+let n = 10 in
+let rec parse a =
+  do c <- !getc () in
+  if c == 36 then parse (a + 1)
+  else if c == 10 then do _ <- !emit a in parse 0
+  else !stop () in
+with handler {
+  return _  -> return (fun s -> return s),
+  emit e k  -> return (fun s -> k () (s + e)),
+  finally f -> f 0
+} handle
+with handler { stop _ _ -> return () } handle
+with handler {
+  return x  -> return (fun _ -> return x),
+  getc _ k  -> return (fun (i, j) ->
+                 if i > n then !stop ()
+                 else if j == 0 then k 10 (i + 1, i + 1)
+                 else k 36 (i, j - 1)),
+  finally f -> f (0, 0)
+} handle parse 0

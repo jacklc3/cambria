@@ -1,0 +1,39 @@
+-- Maximum over all root-to-leaf paths of a fold, with choose resumed twice and the state global
+-- cf. effect-handlers-bench tree_explore; the DAG tree Node (t, n, t) is the list n :: t
+let n = 5 in
+let rec mod (a, b) =
+  if a < b then return a
+  else do r <- mod (a, b + b) in if r >= b then r - b else return r in
+let abs x = if x < 0 then 0 - x else return x in
+let op (x, y) = mod (abs (x - 503 * y + 37), 1009) in
+let rec make n = if n == 0 then return [] else do t <- make (n - 1) in n :: t in
+let rec append (xs, ys) = case xs of {
+  []       -> return ys,
+  x :: xs' -> x :: append (xs', ys)
+} in
+let rec maximum (m, xs) = case xs of {
+  []       -> return m,
+  x :: xs' -> maximum (max (m, x), xs')
+} in
+let rec explore t = case t of {
+  []       -> !get (),
+  v :: sub ->
+    do next <- if !choose () then return sub else return sub in
+    do _ <- !set (op (!get (), v)) in
+    op (v, explore next)
+} in
+let paths t = with handler {
+  return x   -> return (x :: []),
+  choose _ k -> append (k true, k false)
+} handle explore t in
+with handler {
+  return x  -> return (fun _ -> return x),
+  get _ k   -> return (fun s -> k s s),
+  set s k   -> return (fun _ -> k () s),
+  finally f -> f 0
+} handle
+do tree <- make n in
+let rec loop i =
+  if i == 0 then !get ()
+  else do _ <- !set (maximum (0, paths tree)) in loop (i - 1) in
+loop 10

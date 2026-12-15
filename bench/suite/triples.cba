@@ -1,0 +1,19 @@
+-- Hash-sum of the strictly decreasing triples summing to n, by flip and fail
+-- cf. effect-handlers-bench triples; mod is by doubling as there is no integer remainder
+let n = 10 in
+let rec mod (a, b) =
+  if a < b then return a
+  else do r <- mod (a, b + b) in if r >= b then r - b else return r in
+let rec choice m =
+  if m < 1 then absurd (!fail ())
+  else if !flip () then return m
+  else choice (m - 1) in
+let triple s =
+  do i <- choice s in
+  do j <- choice (i - 1) in
+  do k <- choice (j - 1) in
+  if i + j + k == s then return (i, (j, k)) else absurd (!fail ()) in
+let hash (a, (b, c)) = mod (53 * a + 2809 * b + 148877 * c, 1000000007) in
+with handler { flip _ k -> mod (k true + k false, 1000000007) } handle
+with handler { fail _ _ -> return 0 } handle
+hash (triple n)

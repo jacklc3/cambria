@@ -1,0 +1,13 @@
+-- Count down from n, reading and writing a state handler on every step
+-- cf. effect-handlers-bench countdown
+let n = 5 in
+let rec countdown _ =
+  do i <- !get () in
+  if i == 0 then return i
+  else do _ <- !set (i - 1) in countdown () in
+with handler {
+  return x  -> return (fun _ -> return x),
+  get _ k   -> return (fun s -> k s s),
+  set s k   -> return (fun _ -> k () s),
+  finally f -> f n
+} handle countdown ()

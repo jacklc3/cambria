@@ -1,0 +1,8 @@
+-- Doubly recursive Fibonacci, with no effects
+-- cf. effect-handlers-bench fibonacci_recursive
+let n = 5 in
+let rec fib n =
+  if n == 0 then return 0
+  else if n == 1 then return 1
+  else fib (n - 1) + fib (n - 2) in
+fib n

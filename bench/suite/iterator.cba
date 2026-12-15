@@ -1,0 +1,11 @@
+-- Sum the range 0..n emitted to a handler that threads the running sum
+-- cf. effect-handlers-bench iterator
+let n = 5 in
+let rec range (l, u) =
+  if l > u then return ()
+  else do _ <- !emit l in range (l + 1, u) in
+with handler {
+  return _  -> return (fun s -> return s),
+  emit e k  -> return (fun s -> k () (s + e)),
+  finally f -> f 0
+} handle range (0, n)

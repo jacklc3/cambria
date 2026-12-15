@@ -1,0 +1,15 @@
+-- Resume in non-tail position n deep, 1000 times over
+-- cf. effect-handlers-bench resume_nontail; mod is by doubling as there is no integer remainder
+let n = 5 in
+let rec mod (a, b) =
+  if a < b then return a
+  else do r <- mod (a, b + b) in if r >= b then r - b else return r in
+let abs x = if x < 0 then 0 - x else return x in
+let rec loop (i, s) =
+  if i == 0 then return s
+  else do _ <- !operator i in loop (i - 1, s) in
+let run s = with handler {
+  operator x k -> do y <- k () in mod (abs (x - 503 * y + 37), 1009)
+} handle loop (n, s) in
+let rec step (l, s) = if l == 0 then return s else step (l - 1, run s) in
+step (1000, 0)
