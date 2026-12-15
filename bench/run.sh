@@ -15,6 +15,7 @@ export LC_ALL=C.UTF-8
 RUNS="${1:-5}"
 shift || true
 CAP=300
+INTERP_CAP=60
 MEM_KB=8000000
 KOKA="${KOKA:-$(command -v koka || true)}"
 EFFEKT="${EFFEKT:-$(command -v effekt || true)}"
@@ -71,7 +72,9 @@ build() {
   case "$system" in
     koka)
       [ -n "$KOKA" ] && [ -f "bench/systems/koka/$name.kk" ] || return 1
-      "$KOKA" -O3 --builddir="$out/build" -o "$out/$name" "bench/systems/koka/$name.kk" > "$out/$name.log" 2>&1
+      mkdir -p "$out/$name.d"
+      cp "bench/systems/koka/$name.kk" "$out/$name.d/main.kk"
+      (cd "$out/$name.d" && "$KOKA" -O3 --builddir="$out/build" -o "$out/$name" main.kk) > "$out/$name.log" 2>&1
       chmod +x "$out/$name" ;;
     effekt)
       [ -n "$EFFEKT" ] && [ -f "bench/systems/effekt/$name.effekt" ] || return 1
@@ -91,19 +94,21 @@ instantiate() {
 }
 
 # The value alone: Cambria prints "Pure: v : type", and jumps_loop's handler wraps it in inl.
-normalise() { sed -e 's/^Pure: //' -e 's/ : [^:]*$//' -e 's/^inl //'; }
+normalise() { sed -e 's/^Pure: //' -e 's/ : .*$//' -e 's/^inl //'; }
 
-# Runs a command RUNS times; prints "median_ms result", or "timeout", or "error".
+# Runs a command RUNS times, each within CAP seconds; prints "median_ms result", or "timeout",
+# "memory" or "error".
 measure() {
   local times=() out start end status
   for _ in $(seq "$RUNS"); do
     start=$(date +%s%N)
     set +e
     out=$( (ulimit -v "$MEM_KB"; timeout "$CAP" "$@") 2> "$WORK/stderr" | normalise)
-    status=$?
+    status=${PIPESTATUS[0]}
     set -e
     end=$(date +%s%N)
     if [ "$status" -eq 124 ]; then echo "timeout"; return; fi
+    if grep -q -i -e 'heap exhausted' -e 'out of memory' -e 'cannot allocate' "$WORK/stderr"; then echo "memory"; return; fi
     if [ "$status" -ne 0 ] || [ -z "$out" ]; then echo "error"; return; fi
     times+=( $(( (end - start) / 1000 )) )
   done
@@ -113,7 +118,7 @@ measure() {
           printf (m < 10000 ? "%.1f %s\n" : "%.0f %s\n"), m / 1000, r }'
 }
 
-version() { "$@" 2>&1 | grep -v -e '^Picked up' | head -1; }
+version() { "$@" 2>&1 | grep -v -e '^Picked up' -e '^\[WARNING\]' | head -1; }
 
 echo "Commit measured: \`$(git rev-parse --short HEAD)\`$(git diff --quiet HEAD -- src runtime || echo ' (with uncommitted changes to src or runtime)'), $(date -u '+%d %B %Y')."
 echo
@@ -127,7 +132,7 @@ if [ -n "$KOKA" ]; then echo "| Koka | $(version "$KOKA" --version) |"; fi
 if [ -n "$EFFEKT" ]; then echo "| Effekt | $(version "$EFFEKT" --version), LLVM backend, clang $(version clang -dumpversion) |"; fi
 if [ -n "$HAVE_OCAML" ]; then echo "| OCaml | $(version ocaml ocamlopt -version), multicont $(version "$OPAM" show --switch="$OCAML_SWITCH" -f version multicont) |"; fi
 echo
-echo "Runs per cell: $RUNS, median wall-clock milliseconds. A run is capped at ${CAP}s and $((MEM_KB / 1000000)) GB."
+echo "Runs per cell: $RUNS, median wall-clock milliseconds. A run is capped at ${CAP} s (${INTERP_CAP} s for the interpreter) and 8 GB; once a system exceeds a cap, its larger sizes are not run."
 echo
 
 empty=test/cases/core/function-app.cba
@@ -161,7 +166,7 @@ for b in "${BENCHES[@]}"; do
         case "$sys" in
           interp)
             if [ -n "$has_cambria" ] && [[ " $interp_sizes " == *" $n "* ]]; then
-              r=$(measure "$CAMBRIA" +RTS -M8g -RTS "$(instantiate "$group" "$name" "$n")")
+              r=$(CAP=$INTERP_CAP measure "$CAMBRIA" +RTS -M8g -RTS "$(instantiate "$group" "$name" "$n")")
             fi ;;
           chez)
             if [ -n "$has_cambria" ]; then r=$(measure "$CAMBRIA_CHEZ" "$(instantiate "$group" "$name" "$n")"); fi ;;
@@ -170,7 +175,8 @@ for b in "${BENCHES[@]}"; do
         esac
         case "$r" in
           "") ;;
-          timeout) cell="> ${CAP} s"; stopped[$sys]="$cell" ;;
+          timeout) cell="> $([ "$sys" = interp ] && echo "$INTERP_CAP" || echo "$CAP") s"; stopped[$sys]="$cell" ;;
+          memory) cell="> 8 GB"; stopped[$sys]="$cell" ;;
           error) cell="error"; stopped[$sys]="error" ;;
           *) cell="${r%% *}"; results+=("${r#* }") ;;
         esac
