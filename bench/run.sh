@@ -22,23 +22,24 @@ EFFEKT="${EFFEKT:-$(command -v effekt || true)}"
 OPAM="${OPAM:-$(command -v opam || true)}"
 OCAML_SWITCH="${OCAML_SWITCH:-5.3.0}"
 
-# group name "interpreter sizes" "further sizes": every system runs at both lists but the interpreter.
+# group name|interpreter sizes|further sizes: the interpreter runs only the first list. The further
+# size of each suite benchmark is the large input of effect-handlers-bench.
 BENCHES=(
-  "suite countdown|10000 100000|20000000"
-  "suite fibonacci_recursive|15 20|35"
+  "suite countdown|1000 3000|200000000"
+  "suite fibonacci_recursive|20 25|42"
   "suite product_early|10 100|100000"
-  "suite iterator|10000 100000|40000000"
-  "suite nqueens|5 6|12"
+  "suite iterator|1000 10000|40000000"
+  "suite nqueens|6 8|12"
   "suite generator|10 15|25"
-  "suite tree_explore|4 6|16"
-  "suite triples|20 40|300"
-  "suite parsing_dollars|50 200|10000"
+  "suite tree_explore|6 8|16"
+  "suite triples|40 80|300"
+  "suite parsing_dollars|50 100|20000"
   "suite resume_nontail|20 100|10000"
   "suite handler_sieve|200 1000|60000"
-  "multishot nondet_state|8 12|20"
-  "multishot jumps_loop|1000 10000|1000000"
+  "multishot nondet_state|12 16|24"
+  "multishot jumps_loop|1000 10000|10000000"
   "multishot refs_backtrack|6 10|18"
-  "multishot partialdiff_nth|3 4|8"
+  "multishot partialdiff_nth|4 6|8"
 )
 if [ "$#" -gt 0 ]; then
   wanted=" $* "
