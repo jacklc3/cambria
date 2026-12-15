@@ -3,7 +3,6 @@ module Main where
 import Control.Exception (SomeException, evaluate, try)
 import Control.Monad (filterM, unless)
 import Data.Function (on)
-import Data.Functor (void)
 import Data.List (groupBy, intercalate, isInfixOf, sort, stripPrefix)
 import Data.Maybe (mapMaybe)
 import qualified Data.Map as Map
@@ -15,6 +14,7 @@ import System.FilePath
 import Primitives (primitives)
 import Interpreter.Primitives (initialEnv, implementations)
 import Elaborate (elaborate)
+import Syntax.Core (erase)
 import Interpreter.Semantics (eval)
 
 casesDir, examplesDir :: FilePath
@@ -39,7 +39,7 @@ type Run = Either String (String, String)
 run :: String -> Run
 run src = do
   (ast, t) <- elaborate src
-  return (show t, show (eval initialEnv [] (void ast)))
+  return (show t, show (eval initialEnv [] (erase ast)))
 
 findCases :: FilePath -> IO [FilePath]
 findCases root = do

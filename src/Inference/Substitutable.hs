@@ -25,11 +25,14 @@ extendSubst (Effect s')   = modify (\st ->
 extendSubst (Parameter _) =
   error "Parameter substitutions should not be added to state"
 
-applySubst :: Substitutable a => a -> Infer a
-applySubst t = do
+substitution :: Substitutable a => Infer (a -> a)
+substitution = do
   ts <- gets typeSubst
   es <- gets effectSubst
-  return (apply (Effect es) (apply (Type ts) t))
+  return (apply (Effect es) . apply (Type ts))
+
+applySubst :: Substitutable a => a -> Infer a
+applySubst t = ($ t) <$> substitution
 
 shadowParams :: [Ident] -> Subst -> Subst
 shadowParams ps (Parameter m) = Parameter (m `Map.withoutKeys` Set.fromList ps)

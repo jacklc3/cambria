@@ -54,7 +54,7 @@ data Handler = MkHandler
   , finClause :: Maybe (Ident, Comp)
   }
 
-type Typed = Computation' CompType
+type Typed = Computation' Core.Typed
 
 -- rows: the row variables in the types of the variables in scope. bound: the variables in scope,
 -- so that a free variable is a primitive. inPure: an enclosing computation of the same body is pure.
@@ -136,10 +136,10 @@ comp sc c = case c of
       VVar _ x -> not (x `Set.member` bound sc)
       _         -> False
 
-typeOf :: Value' CompType -> ValueType
-typeOf = Core.value . valueAnnotation
+typeOf :: Value' Core.Typed -> ValueType
+typeOf = valueAnnotation
 
-value :: Scope -> Value' CompType -> Value
+value :: Scope -> Value' Core.Typed -> Value
 value sc v = case v of
   VGround _ g -> Lit (fmap (value sc) g)
   VVar _ x    -> Var x
@@ -155,7 +155,7 @@ value sc v = case v of
       TFun a _ -> a
       t        -> t
 
-handler :: Scope -> ValueType -> Core.Handler' CompType -> Handler
+handler :: Scope -> ValueType -> Core.Handler' Core.Typed -> Handler
 handler sc t h@(Core.Handler (RetClause xr cr) ocs fc) = MkHandler
   { text      = show h
   , retClause = (xr, comp (bind xr hIn sc) cr)

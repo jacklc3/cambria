@@ -1,6 +1,5 @@
-{-# LANGUAGE DeriveTraversable, LambdaCase #-}
+{-# LANGUAGE LambdaCase, TypeFamilies #-}
 
--- Every node carries an annotation: () before inference, its type and effect row after.
 module Syntax.Core (module Syntax.Core, module Syntax.Types, module Syntax.Ground) where
 
 import Data.List (intercalate)
@@ -8,44 +7,52 @@ import Data.List (intercalate)
 import Syntax.Types
 import Syntax.Ground
 
-data Value' a
-  = VGround a (Ground (Value' a))
-  | VVar a Ident
-  | VFun a Ident (Computation' a)
-  | VRec a Ident Ident (Computation' a)
-  | VHandler a (Handler' a)
-  | VAnnot a (Value' a) ValueType
-  deriving (Functor, Foldable, Traversable)
+-- The phases of the syntax: before inference, and after with every node's type.
+data Untyped
+data Typed
 
-data Computation' a
-  = CReturn a (Value' a)
-  | COp a Op (Value' a)
-  | CDo a Ident (Computation' a) (Computation' a)
-  | CIf a (Value' a) (Computation' a) (Computation' a)
-  | CCase a (Value' a) Ident (Computation' a) Ident (Computation' a)
-  | CApp a (Value' a) (Value' a)
-  | CHandle a (Value' a) [(Ident, ValueType)] (Computation' a)
-  | CEffect a Op Arity (Computation' a)
-  | CAnnot a (Computation' a) CompType
-  deriving (Functor, Foldable, Traversable)
+type family VAnn p where
+  VAnn Untyped = ()
+  VAnn Typed   = ValueType
 
-data RetClause a = RetClause Ident (Computation' a)
-  deriving (Functor, Foldable, Traversable)
-data OpClause a = OpClause Ident Ident (Computation' a)
-  deriving (Functor, Foldable, Traversable)
-data FinClause a = FinClause Ident (Computation' a)
-  deriving (Functor, Foldable, Traversable)
-data Handler' a = Handler {
-  retClause :: RetClause a,
-  opClauses :: [(Op, OpClause a)],
-  finClause :: Maybe (FinClause a)
-} deriving (Functor, Foldable, Traversable)
+-- A computation's type includes its effect row.
+type family CAnn p where
+  CAnn Untyped = ()
+  CAnn Typed   = CompType
 
-type Value = Value' ()
-type Computation = Computation' ()
-type Handler = Handler' ()
+data Value' p
+  = VGround (VAnn p) (Ground (Value' p))
+  | VVar (VAnn p) Ident
+  | VFun (VAnn p) Ident (Computation' p)
+  | VRec (VAnn p) Ident Ident (Computation' p)
+  | VHandler (VAnn p) (Handler' p)
+  | VAnnot (VAnn p) (Value' p) ValueType
 
-valueAnnotation :: Value' a -> a
+data Computation' p
+  = CReturn (CAnn p) (Value' p)
+  | COp (CAnn p) Op (Value' p)
+  | CDo (CAnn p) Ident (Computation' p) (Computation' p)
+  | CIf (CAnn p) (Value' p) (Computation' p) (Computation' p)
+  | CCase (CAnn p) (Value' p) Ident (Computation' p) Ident (Computation' p)
+  | CApp (CAnn p) (Value' p) (Value' p)
+  | CHandle (CAnn p) (Value' p) [(Ident, ValueType)] (Computation' p)
+  | CEffect (CAnn p) Op Arity (Computation' p)
+  | CAnnot (CAnn p) (Computation' p) CompType
+
+data RetClause p = RetClause Ident (Computation' p)
+data OpClause p = OpClause Ident Ident (Computation' p)
+data FinClause p = FinClause Ident (Computation' p)
+data Handler' p = Handler {
+  retClause :: RetClause p,
+  opClauses :: [(Op, OpClause p)],
+  finClause :: Maybe (FinClause p)
+}
+
+type Value = Value' Untyped
+type Computation = Computation' Untyped
+type Handler = Handler' Untyped
+
+valueAnnotation :: Value' p -> VAnn p
 valueAnnotation = \case
   VGround a _   -> a
   VVar a _      -> a
@@ -54,7 +61,7 @@ valueAnnotation = \case
   VHandler a _  -> a
   VAnnot a _ _  -> a
 
-compAnnotation :: Computation' a -> a
+compAnnotation :: Computation' p -> CAnn p
 compAnnotation = \case
   CReturn a _       -> a
   COp a _ _         -> a
@@ -66,7 +73,36 @@ compAnnotation = \case
   CEffect a _ _ _   -> a
   CAnnot a _ _      -> a
 
-instance Show (Value' a) where
+-- Maps the annotations of every value node with fv and every computation node with fc.
+reannotate :: (VAnn p -> VAnn q) -> (CAnn p -> CAnn q) -> Computation' p -> Computation' q
+reannotate fv fc = comp
+  where
+    comp = \case
+      CReturn a v           -> CReturn (fc a) (val v)
+      COp a op v            -> COp (fc a) op (val v)
+      CDo a x c1 c2         -> CDo (fc a) x (comp c1) (comp c2)
+      CIf a v c1 c2         -> CIf (fc a) (val v) (comp c1) (comp c2)
+      CCase a v x1 c1 x2 c2 -> CCase (fc a) (val v) x1 (comp c1) x2 (comp c2)
+      CApp a f v            -> CApp (fc a) (val f) (val v)
+      CHandle a h sig c     -> CHandle (fc a) (val h) sig (comp c)
+      CEffect a op ar c     -> CEffect (fc a) op ar (comp c)
+      CAnnot a c t          -> CAnnot (fc a) (comp c) t
+    val = \case
+      VGround a g  -> VGround (fv a) (fmap val g)
+      VVar a x     -> VVar (fv a) x
+      VFun a x c   -> VFun (fv a) x (comp c)
+      VRec a f x c -> VRec (fv a) f x (comp c)
+      VHandler a h -> VHandler (fv a) (handler h)
+      VAnnot a v t -> VAnnot (fv a) (val v) t
+    handler (Handler (RetClause xr cr) ocs fin) =
+      Handler (RetClause xr (comp cr))
+              [ (op, OpClause x k (comp c)) | (op, OpClause x k c) <- ocs ]
+              (fmap (\(FinClause xf cf) -> FinClause xf (comp cf)) fin)
+
+erase :: Computation' Typed -> Computation
+erase = reannotate (const ()) (const ())
+
+instance Show (Value' p) where
   show (VGround _ g)     = showGround show g
   show (VVar _ v)        = v
   show (VFun _ x c)      = "(fun " ++ x ++ " -> " ++ show c ++ ")"
@@ -74,7 +110,7 @@ instance Show (Value' a) where
   show (VHandler _ h)    = show h
   show (VAnnot _ v t)    = "(" ++ show v ++ " : " ++ show t ++ ")"
 
-instance Show (Computation' a) where
+instance Show (Computation' p) where
   show (CReturn _ v)    = "return " ++ show v
   show (COp _ op v)     = "!" ++ op ++ " " ++ show v
   show (CDo _ x c1 c2)  = "do " ++ x ++ " <- " ++ show c1 ++ " in " ++ show c2
@@ -90,7 +126,7 @@ instance Show (Computation' a) where
   show (CEffect _ op ar c) = "effect !" ++ op ++ " : " ++ show ar ++ ". " ++ show c
   show (CAnnot _ c t)   = "(" ++ show c ++ " : " ++ show t ++ ")"
 
-instance Show (Handler' a) where
+instance Show (Handler' p) where
   show (Handler (RetClause xr cr) ocs fc) =
     let
       retStr = "return " ++ xr ++ " -> " ++ show cr

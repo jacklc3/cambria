@@ -2,9 +2,8 @@
 
 module Inference.Infer where
 
+import Control.Applicative (liftA2)
 import Control.Monad (foldM, unless)
-import Data.Foldable (toList)
-import Data.Traversable (mapAccumL)
 import Control.Monad.Except (throwError)
 import Control.Monad.Reader (ask, local)
 import qualified Data.Map as Map
@@ -18,7 +17,7 @@ import Inference.Effects
 import Inference.Substitutable
 
 -- Returns the program annotated with the type and effect row of every node, under the final substitution.
-infer :: Computation' a -> Either String (Computation' CompType, CompType)
+infer :: Computation -> Either String (Computation' Typed, CompType)
 infer c = runInfer initialCtx $ do
   c' <- inferComp c
   let prims = Map.fromList inbuiltOps
@@ -26,7 +25,7 @@ infer c = runInfer initialCtx $ do
     Just ar' -> unify ar ar'
     Nothing  -> return ()) (Map.toList (effectOps (effects (compAnnotation c'))))
   tc' <- applySubst (compAnnotation c')
-  typed <- traverse applySubst c'
+  typed <- reannotate <$> substitution <*> substitution <*> pure c'
   return (typed, tc'{ effects = closeEffects (effects tc') })
 
 lookupVariable :: Ident -> Infer ValueType
@@ -56,7 +55,7 @@ generalizeComp tc = do
       genEV = free EV (value tc') Set.\\ (free EV ctx' <> free EV (effects tc'))
   return $ Forall genTV genEV (value tc')
 
-freshen :: Map.Map Ident ValueType -> Computation' a -> Infer (Map.Map Ident ValueType, Computation' a)
+freshen :: Map.Map Ident ValueType -> Computation -> Infer (Map.Map Ident ValueType, Computation)
 freshen sigma c = do
   ren <- Map.traverseWithKey (\p _ -> freshParam p) sigma
   let rho = Map.map TParam ren
@@ -64,17 +63,39 @@ freshen sigma c = do
   return (ps, apply (Parameter rho) c)
 
 -- Moves the annotations of c' onto c, which differs from it only in the parameter names freshen renamed.
-relabel :: Computation' b -> Computation' a -> Computation' a
-relabel c c' = snd (mapAccumL (\(a : as) _ -> (as, a)) (toList c') c)
+relabel :: Computation -> Computation' Typed -> Computation' Typed
+relabel c c' = case (c, c') of
+  (CReturn _ v, CReturn a v')                     -> CReturn a (relabelValue v v')
+  (COp _ op v, COp a _ v')                        -> COp a op (relabelValue v v')
+  (CDo _ x c1 c2, CDo a _ c1' c2')                -> CDo a x (relabel c1 c1') (relabel c2 c2')
+  (CIf _ v c1 c2, CIf a v' c1' c2')               -> CIf a (relabelValue v v') (relabel c1 c1') (relabel c2 c2')
+  (CCase _ v x1 c1 x2 c2, CCase a v' _ c1' _ c2') -> CCase a (relabelValue v v') x1 (relabel c1 c1') x2 (relabel c2 c2')
+  (CApp _ f v, CApp a f' v')                      -> CApp a (relabelValue f f') (relabelValue v v')
+  (CHandle _ h sig b, CHandle a h' _ b')          -> CHandle a (relabelValue h h') sig (relabel b b')
+  (CEffect _ op ar b, CEffect a _ _ b')           -> CEffect a op ar (relabel b b')
+  (CAnnot _ b t, CAnnot a b' _)                   -> CAnnot a (relabel b b') t
+  _ -> error "relabel: the trees differ in shape"
 
--- A value is annotated with its type and the empty effect row.
-pureType :: ValueType -> CompType
-pureType t = TComp t (Closed mempty)
+relabelValue :: Value -> Value' Typed -> Value' Typed
+relabelValue v v' = case (v, v') of
+  (VGround _ g, VGround a g') -> VGround a $ case (g, g') of
+    (GPair v1 v2, GPair v1' v2') -> GPair (relabelValue v1 v1') (relabelValue v2 v2')
+    (GEither s u, GEither _ u')  -> GEither s (relabelValue u u')
+    _                            -> g'
+  (VVar _ x, VVar a _)          -> VVar a x
+  (VFun _ x c, VFun a _ c')     -> VFun a x (relabel c c')
+  (VRec _ f x c, VRec a _ _ c') -> VRec a f x (relabel c c')
+  (VHandler _ (Handler (RetClause xr cr) ocs fc), VHandler a (Handler (RetClause _ cr') ocs' fc')) ->
+    VHandler a $ Handler (RetClause xr (relabel cr cr'))
+      (zipWith (\(op, OpClause x k c) (_, OpClause _ _ c') -> (op, OpClause x k (relabel c c'))) ocs ocs')
+      (liftA2 (\(FinClause xf cf) (FinClause _ cf') -> FinClause xf (relabel cf cf')) fc fc')
+  (VAnnot _ u t, VAnnot a u' _) -> VAnnot a (relabelValue u u') t
+  _ -> error "relabel: the trees differ in shape"
 
-typeOf :: Value' CompType -> ValueType
-typeOf = value . valueAnnotation
+typeOf :: Value' Typed -> ValueType
+typeOf = valueAnnotation
 
-inferComp :: Computation' a -> Infer (Computation' CompType)
+inferComp :: Computation -> Infer (Computation' Typed)
 inferComp = \case
   CReturn _ v -> do
     v' <- inferValue v
@@ -170,35 +191,35 @@ inferComp = \case
     t' <- applySubst (compAnnotation c')
     return $ CAnnot t' c' t
 
-inferValue :: Value' a -> Infer (Value' CompType)
+inferValue :: Value -> Infer (Value' Typed)
 inferValue = \case
   VVar _ x -> do
     t <- lookupVariable x
-    return $ VVar (pureType t) x
+    return $ VVar t x
   VGround _ g -> case g of
-    GInt i    -> return $ VGround (pureType TInt) (GInt i)
-    GBool b   -> return $ VGround (pureType TBool) (GBool b)
-    GString s -> return $ VGround (pureType TString) (GString s)
-    GDouble d -> return $ VGround (pureType TDouble) (GDouble d)
-    GUnit     -> return $ VGround (pureType TUnit) GUnit
+    GInt i    -> return $ VGround TInt (GInt i)
+    GBool b   -> return $ VGround TBool (GBool b)
+    GString s -> return $ VGround TString (GString s)
+    GDouble d -> return $ VGround TDouble (GDouble d)
+    GUnit     -> return $ VGround TUnit GUnit
     GPair v1 v2 -> do
       v1' <- inferValue v1
       v2' <- inferValue v2
       t <- applySubst (TPair (typeOf v1') (typeOf v2'))
-      return $ VGround (pureType t) (GPair v1' v2')
+      return $ VGround t (GPair v1' v2')
     GEither L v1 -> do
       v1' <- inferValue v1
       t2 <- fresh
-      return $ VGround (pureType (TEither (typeOf v1') t2)) (GEither L v1')
+      return $ VGround (TEither (typeOf v1') t2) (GEither L v1')
     GEither R v2 -> do
       t1 <- fresh
       v2' <- inferValue v2
-      return $ VGround (pureType (TEither t1 (typeOf v2'))) (GEither R v2')
+      return $ VGround (TEither t1 (typeOf v2')) (GEither R v2')
   VFun _ x c -> do
     t1 <- fresh
     c' <- extendVariable x (Forall mempty mempty t1) (inferComp c)
     t <- applySubst (TFun t1 (compAnnotation c'))
-    return $ VFun (pureType t) x c'
+    return $ VFun t x c'
   VRec _ f x c -> do
     t1 <- fresh
     t2 <- fresh
@@ -208,7 +229,7 @@ inferValue = \case
           $ inferComp c
     unify (compAnnotation c') (TComp t2 e2)
     t <- applySubst (TFun t1 (compAnnotation c'))
-    return $ VRec (pureType t) f x c'
+    return $ VRec t f x c'
   VHandler _ (Handler (RetClause xr cr) opClauses finClause) -> do
     let processOpClause (ops, hOut, cs) (op, OpClause x k cOp) = do
           opArg <- fresh
@@ -233,14 +254,14 @@ inferValue = \case
         finOut <- applySubst (compAnnotation cf')
         return (finOut, Just (FinClause xf cf'))
     t <- applySubst (THandler (TComp hInVal eIn) finOut)
-    return $ VHandler (pureType t) (Handler (RetClause xr cr') (reverse ocs) fc')
+    return $ VHandler t (Handler (RetClause xr cr') (reverse ocs) fc')
   VAnnot _ v t -> do
     v' <- inferValue v
     unify (typeOf v') t
     t' <- applySubst t
-    return $ VAnnot (pureType t') v' t
+    return $ VAnnot t' v' t
 
-checkValue :: Value' a -> ValueType -> Infer (Value' CompType)
+checkValue :: Value -> ValueType -> Infer (Value' Typed)
 checkValue v t = do
   v' <- inferValue v
   unify (typeOf v') t

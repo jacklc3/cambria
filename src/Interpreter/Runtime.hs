@@ -1,7 +1,6 @@
 module Interpreter.Runtime (OpTable, interpret, opHandlers) where
 
 import Control.Exception (evaluate)
-import Data.Functor (void)
 import Data.Unique (newUnique)
 import System.Random (randomIO)
 
@@ -44,6 +43,6 @@ interpret ops src =
   case elaborate src of
     Left err       -> return (Left err)
     Right (ast, t) -> do
-      result <- handleIO ops (eval initialEnv [] (void ast))
+      result <- handleIO ops (eval initialEnv [] (erase ast))
       let rendered = show result ++ " : " ++ show t
       Right rendered <$ evaluate (foldr seq () rendered)

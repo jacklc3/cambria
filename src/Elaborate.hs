@@ -7,5 +7,5 @@ import Parsing.Parser (parse)
 import Parsing.Desugar (desugar)
 
 -- Parses, desugars and infers
-elaborate :: String -> Either String (Computation' CompType, CompType)
+elaborate :: String -> Either String (Computation' Typed, CompType)
 elaborate src = parse src >>= desugar >>= infer
