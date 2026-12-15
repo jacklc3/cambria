@@ -1,0 +1,13 @@
+-- counter with the stateful handler outside 20 others
+let size = 3000000 in
+let rec loop i =
+  if i == 0 then !get ()
+  else do x <- !get () in do _ <- !put (x + 1) in loop (i - 1) in
+let rec nest d =
+  if d <= 0 then loop size
+  else with handler { return x -> return x, other _ k -> k () } handle nest (d - 1) in
+with handler {
+  return x s -> return (x, s),
+  get _ k s  -> k s s,
+  put s k _  -> k () s
+} from 0 handle nest 20

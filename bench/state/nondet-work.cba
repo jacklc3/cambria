@@ -1,0 +1,18 @@
+-- nondet with 20 reads and writes of the state between choices
+let size = 14 in
+let rec work j =
+  if j == 0 then return ()
+  else do s <- !get () in do _ <- !put (s + j) in work (j - 1) in
+let rec walk i =
+  if i == 0 then !get ()
+  else do b <- !choose () in
+       do _ <- work 20 in
+       do s <- !get () in
+       do _ <- !put (if b then s + i else s * 2) in
+       walk (i - 1) in
+with handler { choose _ k -> k true + k false } handle
+with handler {
+  return x s -> return x,
+  get _ k s  -> k s s,
+  put s k _  -> k () s
+} from 0 handle walk size

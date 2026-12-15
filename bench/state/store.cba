@@ -1,0 +1,17 @@
+-- Two references in a map-backed store of a stateful handler, with names from the allocator outside it
+let size = 1000000 in
+effect !ref : Int ~> Name.
+effect !get : Name ~> Int.
+effect !set : Name * Int ~> Unit.
+with handler {
+  return x _     -> return x,
+  ref x k m      -> do a <- !fresh () in k a (insert ((a, x), m)),
+  get a k m      -> k (lookup (a, m)) m,
+  set (a, x) k m -> k () (insert ((a, x), m))
+} from empty handle
+do a <- !ref 0 in
+do b <- !ref 1 in
+let rec loop i =
+  if i == 0 then do x <- !get a in do y <- !get b in return (x + y)
+  else do x <- !get b in do _ <- !set (a, x + 1) in do y <- !get a in do _ <- !set (b, y) in loop (i - 1) in
+loop size

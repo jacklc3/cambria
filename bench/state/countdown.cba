@@ -1,0 +1,12 @@
+-- Count down from size on a state handler written with the function carrier and a finally clause
+let size = 3000000 in
+let rec countdown _ =
+  do i <- !get () in
+  if i == 0 then return i
+  else do _ <- !set (i - 1) in countdown () in
+with handler {
+  return x  -> return (fun _ -> return x),
+  get _ k   -> return (fun s -> k s s),
+  set s k   -> return (fun _ -> k () s),
+  finally f -> f size
+} handle countdown ()

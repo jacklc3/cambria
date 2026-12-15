@@ -1,0 +1,10 @@
+-- Count up to size with get and put on a stateful handler
+let size = 3000000 in
+let rec loop i =
+  if i == 0 then !get ()
+  else do x <- !get () in do _ <- !put (x + 1) in loop (i - 1) in
+with handler {
+  return x s -> return (x, s),
+  get _ k s  -> k s s,
+  put s k _  -> k () s
+} from 0 handle loop size
