@@ -43,10 +43,9 @@ _t126 in _t128 * (_t129 -> (Unit + _t126)!{_e127})` for
 
 How the ports differ from the other languages, all forced by the language:
 
-- **No integer remainder.** Cambria's only division is `/ : Int * Int -> Double`, with no way back
-  to `Int`. resume_nontail, tree_explore, triples and handler_sieve need `mod`, which the ports
-  define in Cambria by doubling the divisor (O(log(a/b)) calls). In handler_sieve this runs once
-  per handler visited, so a good share of Cambria's time there is `mod`, not handlers.
+- **Remainders.** resume_nontail, tree_explore, triples and handler_sieve use the `mod` primitive
+  (Haskell's floor semantics), added after the first measurement. Before it, the ports defined
+  `mod` in Cambria by doubling the divisor; see "The mod primitive" below.
 - **State is handler-threaded.** countdown, iterator, parsing_dollars and tree_explore use
   mutable variables in the other languages (`var` in Koka and Effekt, `ref` in OCaml). The ports
   use state handlers in the function-carrier form, whose clauses capture the continuation.
@@ -102,14 +101,9 @@ Systems, all installed inside the session:
 | Effekt | 0.89.0 from npm (`@effekt-lang/effekt`), Java 21, `--backend llvm -O`, clang 18.1.3 |
 | OCaml | 5.3.0 (`ocaml-base-compiler`, opam 2.1.5 from Ubuntu, opam.ocaml.org reachable), multicont 1.0.3, `ocamlopt -O3` (ignored without flambda) |
 
-Commit measured: `9cdd283`, whose compiler, prelude and front end are those of `228dbc7`, 15
-December 2026. M3b (native stateful handlers) is not complete at that commit; M5 is. Machine: 4
-vCPU Intel Xeon @ 2.10GHz, 15 GB RAM, Linux 6.18. The machine is a shared cloud VM, so differences
-under about 10% are noise.
-
-The four benchmarks that need a remainder (resume_nontail, tree_explore, triples, handler_sieve)
-still use the `mod` written in Cambria: integer `div` and `mod` primitives are agreed but not yet
-added, so their rows will change.
+Commit measured: `2bb9ffb`, 15 December 2026: M5 and M3b (native stateful handlers) are complete,
+and the integer `div` and `mod` primitives are in. Machine: 4 vCPU Intel Xeon @ 2.10GHz, 15 GB
+RAM, Linux 6.18. The machine is a shared cloud VM, so differences under about 10% are noise.
 
 ## Headline
 
@@ -118,68 +112,85 @@ other system's (below 1 means Cambria is faster).
 
 | Benchmark | n | Compiled | Koka | Effekt | OCaml | ÷ Koka | ÷ Effekt | ÷ OCaml |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| countdown | 200000000 | 4781 | 2081 | 6.0 | 2801 | 2.3 | 797 | 1.7 |
-| fibonacci_recursive | 42 | 2559 | 1459 | 1194 | 1477 | 1.8 | 2.1 | 1.7 |
-| product_early | 100000 | 3283 | 1628 | 322 | 170 | 2.0 | 10 | 19 |
-| iterator | 40000000 | 860 | 291 | 21 | 294 | 3.0 | 41 | 2.9 |
-| nqueens | 12 | 3381 | 2030 | 347 | 903 | 1.7 | 9.7 | 3.7 |
-| generator | 25 | - | 8796 | 862 | 1169 | - | - | - |
-| tree_explore | 16 | 1808 | 288 | 182 | 201 | 6.3 | 9.9 | 9.0 |
-| triples | 300 | 642 | 1986 | 31 | 439 | 0.3 | 21 | 1.5 |
-| parsing_dollars | 20000 | 8722 | 3377 | 6.0 | 2041 | 2.6 | 1454 | 4.3 |
-| resume_nontail | 10000 | 1762 | 1386 | 72 | 314 | 1.3 | 24 | 5.6 |
-| handler_sieve | 60000 | 8909 | 2156 | 400 | 3421 | 4.1 | 22 | 2.6 |
-| nondet_state | 24 | 5835 | 4908 | 67 | 4505 | 1.2 | 87 | 1.3 |
-| jumps_loop | 10000000 | 3594 | 1508 | 5.5 | 3151 | 2.4 | 653 | 1.1 |
-| refs_backtrack | 18 | 1726 | - | - | - | - | - | - |
-| partialdiff_nth | 8 | 1581 | - | - | - | - | - | - |
+| countdown | 200000000 | 4820 | 2078 | 6.5 | 2858 | 2.3 | 742 | 1.7 |
+| fibonacci_recursive | 42 | 2504 | 1443 | 1250 | 1472 | 1.7 | 2.0 | 1.7 |
+| product_early | 100000 | 3249 | 1509 | 304 | 170 | 2.2 | 11 | 19 |
+| iterator | 40000000 | 763 | 278 | 20 | 288 | 2.7 | 38 | 2.6 |
+| nqueens | 12 | 3207 | 1966 | 359 | 861 | 1.6 | 8.9 | 3.7 |
+| generator | 25 | - | 8907 | 829 | 1200 | - | - | - |
+| tree_explore | 16 | 675 | 269 | 187 | 205 | 2.5 | 3.6 | 3.3 |
+| triples | 300 | 619 | 2034 | 32 | 443 | 0.30 | 19 | 1.4 |
+| parsing_dollars | 20000 | 9011 | 3217 | 5.9 | 1984 | 2.8 | 1527 | 4.5 |
+| resume_nontail | 10000 | 584 | 1330 | 74 | 314 | 0.44 | 7.9 | 1.9 |
+| handler_sieve | 60000 | 3611 | 2027 | 407 | 3339 | 1.8 | 8.9 | 1.1 |
+| nondet_state | 24 | 4367 | 5028 | 65 | 4327 | 0.87 | 67 | 1.0 |
+| jumps_loop | 10000000 | 3427 | 1567 | 6.4 | 3336 | 2.2 | 535 | 1.0 |
+| refs_backtrack | 18 | 1517 | - | - | - | - | - | - |
+| partialdiff_nth | 8 | 1564 | - | - | - | - | - | - |
 
-Compiled Cambria is faster than Koka on triples (0.3x), within 1.2x to 2.0x of Koka on
-nondet_state, resume_nontail, nqueens, fibonacci and product_early, 2.3x to 4.1x on countdown,
-jumps_loop, parsing_dollars, iterator and handler_sieve, and 6.3x on tree_explore. Against OCaml
-it is level on jumps_loop (1.1x) and within 1.3x to 1.7x on nondet_state, triples, countdown and
-fibonacci. Effekt is far ahead of everything on every benchmark with effects.
+Compiled Cambria is faster than Koka on triples (0.30x), resume_nontail (0.44x) and nondet_state
+(0.87x), within 1.6x to 2.5x of Koka on nqueens, fibonacci, handler_sieve, jumps_loop, countdown,
+product_early and tree_explore, and 2.7x to 2.8x on iterator and parsing_dollars. Against OCaml it
+is level on nondet_state, jumps_loop and handler_sieve (1.0x to 1.1x) and within 1.4x to 1.9x on
+triples, fibonacci, countdown and resume_nontail. Effekt is far ahead of everything on every
+benchmark with effects.
 
-Run only against end to end: at the large sizes the two differ by less than the noise, as front
-end, code generation and Chez compilation take about 20 ms in all.
+Run only against end to end: at the large sizes the two differ by little more than the noise, as
+front end, code generation and Chez compilation take 10 to 20 ms for these programs.
 
 | Benchmark | n | Compiled (run only) | End to end | Difference |
 |---|---:|---:|---:|---:|
-| countdown | 200000000 | 4781 | 4658 | -123 |
-| fibonacci_recursive | 42 | 2559 | 2387 | -172 |
-| product_early | 100000 | 3283 | 3522 | +239 |
-| iterator | 40000000 | 860 | 858 | -2 |
-| nqueens | 12 | 3381 | 3468 | +87 |
-| tree_explore | 16 | 1808 | 1848 | +40 |
-| triples | 300 | 642 | 709 | +67 |
-| parsing_dollars | 20000 | 8722 | 8828 | +106 |
-| resume_nontail | 10000 | 1762 | 1828 | +66 |
-| handler_sieve | 60000 | 8909 | 8988 | +79 |
-| nondet_state | 24 | 5835 | 5848 | +13 |
-| jumps_loop | 10000000 | 3594 | 3428 | -166 |
-| refs_backtrack | 18 | 1726 | 1659 | -67 |
-| partialdiff_nth | 8 | 1581 | 1650 | +69 |
+| countdown | 200000000 | 4820 | 4787 | -33 |
+| fibonacci_recursive | 42 | 2504 | 2478 | -26 |
+| product_early | 100000 | 3249 | 3398 | +149 |
+| iterator | 40000000 | 763 | 827 | +64 |
+| nqueens | 12 | 3207 | 3289 | +82 |
+| tree_explore | 16 | 675 | 718 | +43 |
+| triples | 300 | 619 | 668 | +49 |
+| parsing_dollars | 20000 | 9011 | 8989 | -22 |
+| resume_nontail | 10000 | 584 | 677 | +93 |
+| handler_sieve | 60000 | 3611 | 3859 | +248 |
+| nondet_state | 24 | 4367 | 4347 | -20 |
+| jumps_loop | 10000000 | 3427 | 3627 | +200 |
+| refs_backtrack | 18 | 1517 | 1569 | +52 |
+| partialdiff_nth | 8 | 1564 | 1769 | +205 |
+
+## The mod primitive
+
+The four benchmarks that need a remainder, run only at `2bb9ffb` (median of 5), with the `mod`
+the ports first defined in Cambria (from `a27e882`) and with the primitive:
+
+| Benchmark | n | Cambria `mod` | `mod` primitive | Speed-up |
+|---|---:|---:|---:|---:|
+| resume_nontail | 10000 | 1755 | 673 | 2.6x |
+| tree_explore | 16 | 1796 | 704 | 2.6x |
+| triples | 300 | 647 | 654 | 1.0x |
+| handler_sieve | 60000 | 7968 | 3901 | 2.0x |
+
+triples is unchanged because its remainders are of sums already below twice the divisor, which the
+Cambria `mod` settled in one step. The headline rows differ slightly from these (they are another
+set of five runs).
 
 ## Where Cambria is slower or faster, and a guess why
 
-- **Handler-threaded state was the main cost, and M3b is removing it.** countdown, iterator,
+- **Multi-shot is where Cambria is competitive.** triples (flip resumed twice, fail aborting) is
+  3.3x faster than Koka, and nondet_state (every resumption sees its own captured state) is faster
+  than Koka and level with OCaml. CPS continuations are ordinary closures, so resuming twice copies
+  nothing, while Koka and OCaml copy their continuation per resumption.
+- **Resuming in non-tail position** (resume_nontail) is 2.3x faster than Koka, though 1.9x behind
+  OCaml, whose resumption of a one-shot continuation is a stack switch.
+- **Handler-threaded state was the main cost, and M3b removed most of it.** countdown, iterator,
   tree_explore and parsing_dollars use mutable variables with tail-resumptive clauses in Koka and
   OCaml. At `9955645` Cambria's function-carrier state handlers captured the continuation on every
-  `get` and `set` (countdown 7.7x Koka, about 80 ns a step against 10 ns). M3b's native stateful
-  handlers, keeping the state in a frame slot, bring countdown to 2.3x Koka (24 ns a step) and
-  iterator from 6.6x to 3.0x. tree_explore is still 6.3x: its state is global, outside the
-  multi-shot handler, which Koka and OCaml keep in a plain mutable variable.
-- **Multi-shot is where Cambria is competitive.** triples (flip resumed twice, fail aborting) is
-  3x faster than Koka, and nondet_state (every resumption sees its own captured state) is within
-  1.2x of Koka and 1.3x of OCaml. CPS continuations are ordinary closures, so resuming twice copies
-  nothing, while Koka and OCaml copy their continuation per resumption.
-- **Pure code.** fibonacci is 1.8x Koka: CPS on Chez costs about 2x direct style even where M4
+  `get` and `set` (countdown 7.7x Koka, about 80 ns a step against 10 ns). With native stateful
+  handlers countdown is 2.3x Koka (24 ns a step) and iterator 2.7x. parsing_dollars (2.8x) did not
+  improve: its state handler's clause performs `!stop`, which escapes to an outer handler.
+- **Pure code.** fibonacci is 1.7x Koka: CPS on Chez costs about 2x direct style even where M4
   keeps pure code direct, and Cambria's integers use Chez's generic arithmetic.
-- **handler_sieve (4.1x Koka)** pays for the `mod` written in Cambria in every handler it visits.
 - **Effekt's optimizer erases the effects** of countdown, parsing_dollars and jumps_loop: they take
   6 ms at every n, which is process start-up, so the ratios against Effekt there measure that
   optimization, not handler cost. Effekt also leads on iterator, triples, nondet_state and
-  resume_nontail by 20x to 90x: its LLVM backend compiles known handlers to direct code and copies
+  resume_nontail by 8x to 70x: its LLVM backend compiles known handlers to direct code and copies
   only small stack segments on multi-shot resumption.
 
 ## Compiler problems found
@@ -198,149 +209,151 @@ investigated further, as the interpreter is out of scope.
 
 ## Compiled times across commits
 
-Compiled Cambria at the large size at three commits, same machine and method except that the
-first two columns are end to end (which at these sizes is within noise of run only).
+Compiled Cambria at the large size at four commits, same machine and method except that the first
+two columns are end to end (which at these sizes is within noise of run only). The last column
+also has the `mod` primitive, which accounts for most of the change in resume_nontail,
+tree_explore and handler_sieve.
 
-| Benchmark | n | `9955645` (M5 complete) | `635a489` | `228dbc7` | Koka |
-|---|---:|---:|---:|---:|---:|
-| countdown | 200000000 | 16140 | 5028 | 4781 | 2081 |
-| fibonacci_recursive | 42 | 2598 | 2499 | 2559 | 1459 |
-| product_early | 100000 | 3428 | 3289 | 3283 | 1628 |
-| iterator | 40000000 | 1917 | 867 | 860 | 291 |
-| nqueens | 12 | 3278 | 3278 | 3381 | 2030 |
-| tree_explore | 16 | 1937 | 1748 | 1808 | 288 |
-| triples | 300 | 608 | 668 | 642 | 1986 |
-| parsing_dollars | 20000 | 9158 | 14231 | 8722 | 3377 |
-| resume_nontail | 10000 | 1829 | 1807 | 1762 | 1386 |
-| handler_sieve | 60000 | 7718 | 9307 | 8909 | 2156 |
-| nondet_state | 24 | 5198 | 5999 | 5835 | 4908 |
-| jumps_loop | 10000000 | 4970 | 3627 | 3594 | 1508 |
-| refs_backtrack | 18 | 1538 | 1648 | 1726 | - |
-| partialdiff_nth | 8 | 1693 | 1629 | 1581 | - |
+| Benchmark | n | `9955645` (M5 complete) | `635a489` | `228dbc7` | `2bb9ffb` (M3b complete, `mod`) | Koka |
+|---|---:|---:|---:|---:|---:|---:|
+| countdown | 200000000 | 16140 | 5028 | 4781 | 4820 | 2078 |
+| fibonacci_recursive | 42 | 2598 | 2499 | 2559 | 2504 | 1443 |
+| product_early | 100000 | 3428 | 3289 | 3283 | 3249 | 1509 |
+| iterator | 40000000 | 1917 | 867 | 860 | 763 | 278 |
+| nqueens | 12 | 3278 | 3278 | 3381 | 3207 | 1966 |
+| tree_explore | 16 | 1937 | 1748 | 1808 | 675 | 269 |
+| triples | 300 | 608 | 668 | 642 | 619 | 2034 |
+| parsing_dollars | 20000 | 9158 | 14231 | 8722 | 9011 | 3217 |
+| resume_nontail | 10000 | 1829 | 1807 | 1762 | 584 | 1330 |
+| handler_sieve | 60000 | 7718 | 9307 | 8909 | 3611 | 2027 |
+| nondet_state | 24 | 5198 | 5999 | 5835 | 4367 | 5028 |
+| jumps_loop | 10000000 | 4970 | 3627 | 3594 | 3427 | 1567 |
+| refs_backtrack | 18 | 1538 | 1648 | 1726 | 1517 | - |
+| partialdiff_nth | 8 | 1693 | 1629 | 1581 | 1564 | - |
 
 ## Results per benchmark
 
 A `-` means the system was not run at that size (the interpreter at the large size) or has no
 program for the benchmark (Cambria for generator, the others for the Cambria-only workloads).
 
-Start-up, the empty program `test/cases/core/function-app.cba`: interpreter 17 ms, compiled 69 ms, end to end 88 ms; Chez running a one-line script 63 ms.
+Start-up, the empty program `test/cases/core/function-app.cba`: interpreter 17 ms, compiled 68 ms, end to end 78 ms; Chez running a one-line script 64 ms.
 
 ### countdown
 
 | n | Result | Interpreter | Compiled | End to end | Koka | Effekt | OCaml |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1000 | 0 | 123 | 69 | 78 | 7.0 | 6.5 | 6.8 |
-| 3000 | 0 | 823 | 74 | 97 | 6.9 | 6.8 | 6.5 |
-| 200000000 | 0 | - | 4781 | 4658 | 2081 | 6.0 | 2801 |
+| 1000 | 0 | 110 | 67 | 88 | 6.7 | 6.7 | 6.6 |
+| 3000 | 0 | 831 | 72 | 88 | 7.0 | 6.3 | 7.0 |
+| 200000000 | 0 | - | 4820 | 4787 | 2078 | 6.5 | 2858 |
 
 ### fibonacci_recursive
 
 | n | Result | Interpreter | Compiled | End to end | Koka | Effekt | OCaml |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 20 | 6765 | 68 | 61 | 78 | 7.1 | 6.8 | 6.6 |
-| 25 | 75025 | 589 | 68 | 78 | 6.9 | 6.5 | 6.3 |
-| 42 | 267914296 | - | 2559 | 2387 | 1459 | 1194 | 1477 |
+| 20 | 6765 | 58 | 71 | 78 | 6.5 | 5.9 | 6.4 |
+| 25 | 75025 | 527 | 70 | 88 | 7.0 | 6.5 | 6.5 |
+| 42 | 267914296 | - | 2504 | 2478 | 1443 | 1250 | 1472 |
 
 ### product_early
 
 | n | Result | Interpreter | Compiled | End to end | Koka | Effekt | OCaml |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 10 | 0 | 68 | 61 | 89 | 7.0 | 7.2 | 6.6 |
-| 100 | 0 | 518 | 72 | 87 | 8.4 | 6.2 | 6.4 |
-| 100000 | 0 | - | 3283 | 3522 | 1628 | 322 | 170 |
+| 10 | 0 | 77 | 71 | 88 | 8.9 | 6.9 | 6.3 |
+| 100 | 0 | 559 | 74 | 89 | 8.2 | 6.6 | 6.2 |
+| 100000 | 0 | - | 3249 | 3398 | 1509 | 304 | 170 |
 
 ### iterator
 
 | n | Result | Interpreter | Compiled | End to end | Koka | Effekt | OCaml |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1000 | 500500 | 27 | 65 | 78 | 6.9 | 6.5 | 6.1 |
-| 10000 | 50005000 | 879 | 68 | 88 | 7.3 | 6.9 | 6.7 |
-| 40000000 | 800000020000000 | - | 860 | 858 | 291 | 21 | 294 |
+| 1000 | 500500 | 28 | 63 | 78 | 6.5 | 6.9 | 6.3 |
+| 10000 | 50005000 | 889 | 65 | 78 | 6.7 | 6.6 | 6.7 |
+| 40000000 | 800000020000000 | - | 763 | 827 | 278 | 20 | 288 |
 
 ### nqueens
 
 | n | Result | Interpreter | Compiled | End to end | Koka | Effekt | OCaml |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 6 | 4 | 37 | 65 | 88 | 6.7 | 6.1 | 5.9 |
-| 8 | 92 | 388 | 75 | 97 | 9.8 | 6.9 | 8.0 |
-| 12 | 14200 | - | 3381 | 3468 | 2030 | 347 | 903 |
+| 6 | 4 | 37 | 65 | 89 | 6.7 | 6.2 | 6.3 |
+| 8 | 92 | 357 | 76 | 98 | 9.3 | 6.6 | 7.2 |
+| 12 | 14200 | - | 3207 | 3289 | 1966 | 359 | 861 |
 
 ### generator
 
 | n | Result | Interpreter | Compiled | End to end | Koka | Effekt | OCaml |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 10 | 2036 | - | - | - | 7.0 | 6.1 | 6.1 |
-| 15 | 65519 | - | - | - | 13 | 7.3 | 8.5 |
-| 25 | 67108837 | - | - | - | 8796 | 862 | 1169 |
+| 10 | 2036 | - | - | - | 9.3 | 6.5 | 6.3 |
+| 15 | 65519 | - | - | - | 16 | 7.5 | 8.3 |
+| 25 | 67108837 | - | - | - | 8907 | 829 | 1200 |
 
 ### tree_explore
 
 | n | Result | Interpreter | Compiled | End to end | Koka | Effekt | OCaml |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 6 | 1001 | 178 | 66 | 98 | 6.9 | 6.3 | 6.2 |
-| 8 | 1006 | 849 | 72 | 119 | 7.0 | 6.6 | 6.6 |
-| 16 | 1005 | - | 1808 | 1848 | 288 | 182 | 201 |
+| 6 | 1001 | 67 | 68 | 108 | 6.8 | 7.0 | 7.5 |
+| 8 | 1006 | 233 | 70 | 108 | 7.2 | 6.3 | 6.8 |
+| 16 | 1005 | - | 675 | 718 | 269 | 187 | 205 |
 
 ### triples
 
 | n | Result | Interpreter | Compiled | End to end | Koka | Effekt | OCaml |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 40 | 81921252 | 118 | 70 | 88 | 11 | 6.7 | 7.5 |
-| 80 | 698125116 | 948 | 82 | 107 | 47 | 7.1 | 17 |
-| 300 | 460212934 | - | 642 | 709 | 1986 | 31 | 439 |
+| 40 | 81921252 | 88 | 69 | 98 | 12 | 6.4 | 7.5 |
+| 80 | 698125116 | 710 | 82 | 98 | 44 | 6.6 | 16 |
+| 300 | 460212934 | - | 619 | 668 | 2034 | 32 | 443 |
 
 ### parsing_dollars
 
 | n | Result | Interpreter | Compiled | End to end | Koka | Effekt | OCaml |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 50 | 1275 | 37 | 62 | 89 | 6.5 | 6.2 | 6.1 |
-| 100 | 5050 | 218 | 61 | 87 | 6.6 | 5.9 | 6.3 |
-| 20000 | 200010000 | - | 8722 | 8828 | 3377 | 6.0 | 2041 |
+| 50 | 1275 | 37 | 66 | 98 | 7.2 | 6.5 | 6.2 |
+| 100 | 5050 | 229 | 64 | 87 | 6.9 | 6.1 | 6.2 |
+| 20000 | 200010000 | - | 9011 | 8989 | 3217 | 5.9 | 1984 |
 
 ### resume_nontail
 
 | n | Result | Interpreter | Compiled | End to end | Koka | Effekt | OCaml |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 20 | 704 | 657 | 69 | 87 | 9.2 | 6.1 | 6.8 |
-| 100 | 518 | 3388 | 85 | 109 | 18 | 7.5 | 10.0 |
-| 10000 | 860 | - | 1762 | 1828 | 1386 | 72 | 314 |
+| 20 | 704 | 117 | 69 | 87 | 8.7 | 6.1 | 7.1 |
+| 100 | 518 | 597 | 75 | 100 | 18 | 7.0 | 9.7 |
+| 10000 | 860 | - | 584 | 677 | 1330 | 74 | 314 |
 
 ### handler_sieve
 
 | n | Result | Interpreter | Compiled | End to end | Koka | Effekt | OCaml |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 200 | 4227 | 57 | 69 | 87 | 6.6 | 6.6 | 6.3 |
-| 1000 | 76127 | 758 | 74 | 99 | 7.9 | 6.0 | 8.3 |
-| 60000 | 171848738 | - | 8909 | 8988 | 2156 | 400 | 3421 |
+| 200 | 4227 | 17 | 66 | 87 | 6.2 | 6.0 | 5.9 |
+| 1000 | 76127 | 138 | 72 | 77 | 7.3 | 6.1 | 7.9 |
+| 60000 | 171848738 | - | 3611 | 3859 | 2027 | 407 | 3339 |
 
 ### nondet_state
 
 | n | Result | Interpreter | Compiled | End to end | Koka | Effekt | OCaml |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 12 | 479232 | 88 | 84 | 99 | 8.2 | 7.1 | 8.5 |
-| 16 | 13369344 | 1111 | 95 | 108 | 28 | 8.2 | 30 |
-| 24 | 7549747200 | - | 5835 | 5848 | 4908 | 67 | 4505 |
+| 12 | 479232 | 67 | 71 | 87 | 7.7 | 6.0 | 7.7 |
+| 16 | 13369344 | 919 | 89 | 98 | 27 | 6.2 | 24 |
+| 24 | 7549747200 | - | 4367 | 4347 | 5028 | 65 | 4327 |
 
 ### jumps_loop
 
 | n | Result | Interpreter | Compiled | End to end | Koka | Effekt | OCaml |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1000 | 500500 | 58 | 70 | 98 | 7.4 | 6.0 | 6.9 |
-| 10000 | 50005000 | 3339 | 70 | 98 | 8.4 | 6.2 | 11 |
-| 10000000 | 50000005000000 | - | 3594 | 3428 | 1508 | 5.5 | 3151 |
+| 1000 | 500500 | 48 | 70 | 100 | 8.5 | 6.5 | 7.1 |
+| 10000 | 50005000 | 3389 | 77 | 100 | 8.0 | 6.4 | 10 |
+| 10000000 | 50000005000000 | - | 3427 | 3627 | 1567 | 6.4 | 3336 |
 
 ### refs_backtrack
 
 | n | Result | Interpreter | Compiled | End to end | Koka | Effekt | OCaml |
 |---:|---:|---:|---:|---:|---:|---:|---:|
 | 6 | 2016 | 27 | 65 | 97 | - | - | - |
-| 10 | 84480 | 207 | 66 | 108 | - | - | - |
-| 18 | 67239936 | - | 1726 | 1659 | - | - | - |
+| 10 | 84480 | 192 | 75 | 108 | - | - | - |
+| 18 | 67239936 | - | 1517 | 1569 | - | - | - |
 
 ### partialdiff_nth
 
 | n | Result | Interpreter | Compiled | End to end | Koka | Effekt | OCaml |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 4 | 240 | 168 | 69 | 200 | - | - | - |
-| 6 | 10080 | 2992 | 90 | 228 | - | - | - |
-| 8 | 725760 | - | 1581 | 1650 | - | - | - |
+| 4 | 240 | 178 | 72 | 199 | - | - | - |
+| 6 | 10080 | 2869 | 92 | 211 | - | - | - |
+| 8 | 725760 | - | 1564 | 1769 | - | - | - |
