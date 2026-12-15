@@ -1,0 +1,17 @@
+-- A continuation captured outside a stateful handler is resumed twice: each resumption sees the state at capture.
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (30, 300)
+with handler {
+  return x    -> return (x, x),
+  choose _ k  -> do (a, _) <- k true in
+                 do (b, _) <- k false in
+                 return (a, b)
+} handle
+with handler {
+  return x s -> return s,
+  get _ k s  -> k s s,
+  put s k _  -> k () s
+} from 1 handle
+!put (!get () + 2) ;
+do b <- !choose () in
+!put (if b then !get () * 10 else !get () * 100)

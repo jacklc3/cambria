@@ -1,0 +1,11 @@
+-- A let-bound stateful handler, given a different initial state at each handle.
+-- @expect-type: (((Int * Int) * Int) * ((Int * Int) * Int))!{}
+-- @expect-value: Pure: (((0, 1), 2), ((100, 101), 102))
+let counter = handler {
+  return x s -> return (x, s),
+  next _ k s -> k s (s + 1)
+} in
+let pair = fun _ -> do a <- !next () in do b <- !next () in return (a, b) in
+do p <- with counter from 0 handle pair () in
+do q <- with counter from 100 handle pair () in
+return (p, q)

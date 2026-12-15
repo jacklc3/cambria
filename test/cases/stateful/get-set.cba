@@ -1,0 +1,9 @@
+-- Get and put on an Int state, with the default return clause.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 15
+with handler {
+  get _ k s -> k s s,
+  put s k _ -> k () s
+} from 10 handle
+do x <- !get () in
+!put (x + 5) ; !get ()

@@ -1,0 +1,14 @@
+-- The return clause leaks the state, a location of an outer parametrized handler, in a closure.
+-- @expect-error: Escaped operations ["deref"]
+with [$loc -> Name] handler {
+  return x   -> return x,
+  ref _ k    -> k (!fresh ()),
+  deref _ k  -> k 7
+} handle
+effect !ref : Unit ~> $loc.
+effect !deref : $loc ~> Int.
+with handler {
+  return x s -> return (fun _ -> !deref s),
+  peek _ k s -> k () s
+} from (!ref ()) handle
+!peek ()

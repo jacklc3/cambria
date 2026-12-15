@@ -1,0 +1,8 @@
+-- Every return and operation clause of a stateful handler takes a state argument.
+-- @expect-error: Handler mixes stateful and ordinary clauses (with a state argument: get; without: return, set)
+with handler {
+  return x -> return x,
+  get _ k s -> k s s,
+  set s k -> k ()
+} from 0 handle
+!get ()

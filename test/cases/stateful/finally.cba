@@ -1,0 +1,9 @@
+-- finally runs once on the handle's result, after the initial state is supplied.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 42
+with handler {
+  return x s     -> return (x, s),
+  tick _ k s     -> k () (s + 1),
+  finally (x, n) -> return (x + n)
+} from 0 handle
+!tick () ; !tick () ; return 40

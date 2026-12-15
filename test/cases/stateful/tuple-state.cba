@@ -1,0 +1,8 @@
+-- Two state values in a tuple, bound by a pair pattern.
+-- @expect-type: (Str * (Int * Int))!{}
+-- @expect-value: Pure: ("done", (3, 12))
+with handler {
+  return x (n, total) -> return (x, (n, total)),
+  tick v k (n, total) -> k () (n + 1, total + v)
+} from (0, 0) handle
+!tick 3 ; !tick 4 ; !tick 5 ; return "done"

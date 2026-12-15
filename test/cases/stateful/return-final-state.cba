@@ -1,0 +1,8 @@
+-- The return clause sees the final state.
+-- @expect-type: (Bool * Int)!{}
+-- @expect-value: Pure: (True, 3)
+with handler {
+  return x s -> return (x, s),
+  incr _ k s -> k () (s + 1)
+} from 0 handle
+!incr () ; !incr () ; !incr () ; return true

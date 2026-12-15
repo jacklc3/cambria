@@ -1,0 +1,14 @@
+-- A clause resumes twice from the same state: each branch sees its own state.
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (4, 22)
+with handler {
+  return x s   -> return (x, s),
+  get _ k s    -> k s s,
+  put s k _    -> k () s,
+  choose _ k s -> do (_, s1) <- k true s in
+                  do (_, s2) <- k false s in
+                  return (s1, s2)
+} from 1 handle
+do b <- !choose () in
+!put (if b then !get () + 1 else !get () + 10) ;
+!put (!get () * 2) ; !get ()
