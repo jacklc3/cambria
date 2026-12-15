@@ -541,7 +541,8 @@
 (define-record-type cb-elem (fields ev))
 ;; A handler's frame. marker names the installation and is kept when the frame is reinstated; k is the
 ;; continuation outside the handler and below the evidence outside it.
-(define-record-type cb-frame (parent cb-elem) (fields marker handler k below))
+;; Only a native frame's k is ever set, when the first resumption of a capture takes the frame over.
+(define-record-type cb-frame (parent cb-elem) (fields marker handler (mutable k) below))
 ;; The operation suspended by an in-place clause, which k resumes. Its evidence is the evidence
 ;; outside the clause's handler owner, so the clause sees only the handlers outside its own.
 (define-record-type cb-under (parent cb-elem) (fields k owner))
@@ -549,14 +550,15 @@
 ;; evidence directly below them.
 (define-record-type cb-slice (parent cb-elem) (fields start stop bottom))
 ;; A frame of a native handler, with the state of this copy of the frame. The copy's evidence reads and
-;; writes its own state, so a resumption reinstates a new copy rather than sharing a box, and the
-;; frames inside it get evidence for the new copy. A slice in the continuation never holds one.
+;; writes its own state, so the resumptions of a capture after the first reinstate new copies rather
+;; than share it, and the frames inside get evidence for the new copies. A slice in the continuation
+;; never holds one.
 (define-record-type cb-sframe (parent cb-frame) (fields (mutable state)))
 ;; The operation suspended by an in-place clause of the native frame frame. The clause returns the
 ;; value and the new state of frame as a pair.
 (define-record-type cb-sunder (parent cb-under) (fields frame))
-;; A native frame in a captured continuation, with its state at the capture.
-(define-record-type cb-saved (fields frame state))
+;; A native frame in a captured continuation, with its state and outer continuation at the capture.
+(define-record-type cb-saved (fields frame state k))
 
 (define (cb-id v mk) v)
 
@@ -668,9 +670,9 @@
         [(and (cb-frame? e) (or (eq? e target) (eq? (cb-frame-marker e) target)))
          (cond
            [(cb-sframe? e)
-            (clause v (cb-sframe-state e) (cb-state-resumption k (cb-snapshot inner) e) (cb-frame-k e) (cdr mk))]
+            (clause v (cb-sframe-state e) (cb-saved-resumption k inner e) (cb-frame-k e) (cdr mk))]
            [(exists (lambda (x) (or (cb-sframe? x) (cb-sunder? x))) inner)
-            (clause v (cb-saved-resumption k (cb-snapshot inner) e) (cb-frame-k e) (cdr mk))]
+            (clause v (cb-saved-resumption k inner e) (cb-frame-k e) (cdr mk))]
            [else (clause v (cb-resumption k (cb-pack inner e) e) (cb-frame-k e) (cdr mk))])]
         [(and (cb-slice? e)
               (not (eq? (vector-ref (cb-elem-ev e) i) (vector-ref (cb-slice-bottom e) i))))
@@ -679,34 +681,62 @@
 
 ;; inner lists the elements walked, outermost first; the result lists them flattened, outermost first.
 (define (cb-snapshot inner)
-  (map (lambda (e) (if (cb-sframe? e) (make-cb-saved e (cb-sframe-state e)) e))
-       (reverse (fold-left (lambda (acc e) (cb-frames e acc)) '() inner))))
+  (map (lambda (e) (if (cb-sframe? e) (make-cb-saved e (cb-sframe-state e) (cb-frame-k e)) e))
+       (if (exists cb-slice? inner)
+           (reverse (fold-left (lambda (acc e) (cb-frames e acc)) '() inner))
+           inner)))
 
-;; A native handler's resumption takes the value and the new state as a pair.
-(define (cb-state-resumption k saved frame)
-  (letrec ([self (case-lambda
-                   [(p k2 mk2)
-                    (k (cb-pair-fst p)
-                       (cb-rebuild saved
-                                   (cons (cb-make-sframe (cb-frame-handler frame) (cb-frame-marker frame)
-                                                         k2 mk2 (cb-pair-snd p))
-                                         mk2)))]
-                   [(p) (self p cb-id cb-pure-mk)])])
-    self))
+;; The resumption of a capture up to frame whose elements inner include a native frame, or of a capture
+;; by a native frame, whose resumption takes the value and the new state as a pair. Until the captured
+;; objects are reinstated they are nowhere else, so the first resumption under the evidence they were
+;; captured under takes them over, with their states set back to the snapshot; any other reinstates
+;; new copies made from the snapshot.
+(define (cb-saved-resumption k inner frame)
+  (let ([saved (cb-snapshot inner)] [owned #t])
+    (letrec ([self
+              (case-lambda
+                [(v k2 mk2)
+                 (let ([native (cb-sframe? frame)]
+                       [reuse (and owned (eq? (cb-elem-ev (car mk2)) (cb-frame-below frame)))])
+                   (when reuse (set! owned #f))
+                   (k (if native (cb-pair-fst v) v)
+                      (if reuse
+                          (cb-take-over inner saved frame (and native (cb-pair-snd v)) k2 mk2)
+                          (cb-rebuild saved
+                                      (cons (if native
+                                                (cb-make-sframe (cb-frame-handler frame) (cb-frame-marker frame)
+                                                                k2 mk2 (cb-pair-snd v))
+                                                (cb-remake-frame frame k2 mk2))
+                                            mk2)))))]
+                [(v) (self v cb-id cb-pure-mk)])])
+      self)))
 
-(define (cb-saved-resumption k saved frame)
-  (letrec ([self (case-lambda
-                   [(v k2 mk2) (k v (cb-rebuild saved (cons (cb-make-frame (cb-frame-handler frame)
-                                                                           (cb-frame-marker frame) k2 mk2)
-                                                            mk2)))]
-                   [(v) (self v cb-id cb-pure-mk)])])
-    self))
+(define (cb-take-over inner saved frame state k2 mk2)
+  (for-each
+   (lambda (s)
+     (when (cb-saved? s)
+       (cb-sframe-state-set! (cb-saved-frame s) (cb-saved-state s))
+       (cb-frame-k-set! (cb-saved-frame s) (cb-saved-k s))))
+   saved)
+  (fold-left (lambda (mk e) (cons e mk))
+             (cons (if (cb-sframe? frame)
+                       (begin (cb-frame-k-set! frame k2) (cb-sframe-state-set! frame state) frame)
+                       (make-cb-frame (cb-elem-ev frame) (cb-frame-marker frame) (cb-frame-handler frame) k2
+                                      (cb-frame-below frame)))
+                   mk2)
+             inner))
 
 (define (cb-resumption k inner frame)
   (letrec ([self (case-lambda
                    [(v k2 mk2) (k v (cb-reinstate inner frame k2 mk2))]
                    [(v) (self v cb-id cb-pure-mk)])])
     self))
+
+;; A frame like frame with outer continuation k, over mk, keeping its evidence if the evidence below is the same.
+(define (cb-remake-frame frame k mk)
+  (if (eq? (cb-elem-ev (car mk)) (cb-frame-below frame))
+      (make-cb-frame (cb-elem-ev frame) (cb-frame-marker frame) (cb-frame-handler frame) k (cb-frame-below frame))
+      (cb-make-frame (cb-frame-handler frame) (cb-frame-marker frame) k mk)))
 
 ;; Under the evidence the handler was captured under, the usual case, every captured element is
 ;; reused. Anywhere else the handlers outside differ, so each frame's evidence is rebuilt.
@@ -735,7 +765,8 @@
         e
         (cb-find-frame marker (cdr mk)))))
 
-;; elements are outermost first. copies pairs each saved native frame with its new copy.
+;; elements are outermost first. copies pairs each saved native frame with its new copy. An ordinary
+;; frame whose evidence below is unchanged is reused: it is never changed, and its evidence is still right.
 (define (cb-rebuild elements mk)
   (let loop ([elements elements] [mk mk] [copies '()])
     (if (null? elements)
@@ -744,10 +775,15 @@
           (cond
             [(cb-saved? e)
              (let* ([f (cb-saved-frame e)]
-                    [g (cb-make-sframe (cb-frame-handler f) (cb-frame-marker f) (cb-frame-k f) mk (cb-saved-state e))])
+                    [g (cb-make-sframe (cb-frame-handler f) (cb-frame-marker f) (cb-saved-k e) mk (cb-saved-state e))])
                (loop rest (cons g mk) (cons (cons f g) copies)))]
             [(cb-frame? e)
-             (loop rest (cons (cb-make-frame (cb-frame-handler e) (cb-frame-marker e) (cb-frame-k e) mk) mk) copies)]
+             (loop rest
+                   (cons (if (eq? (cb-elem-ev (car mk)) (cb-frame-below e))
+                             e
+                             (cb-make-frame (cb-frame-handler e) (cb-frame-marker e) (cb-frame-k e) mk))
+                         mk)
+                   copies)]
             [(cb-sunder? e)
              (let* ([c (assq (cb-sunder-frame e) copies)]
                     [g (if c (cdr c) (cb-find-frame (cb-under-owner e) mk))])

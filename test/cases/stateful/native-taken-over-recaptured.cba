@@ -1,0 +1,19 @@
+-- The first resumption of an outer capture takes the stateful frame over, and the frame's own clause
+-- then captures and resumes it twice; the outer capture's second resumption still returns to where
+-- the frame returned at the outer capture, from the state there.
+-- @expect-type: ((Int * Int) * (Int * Int))!{}
+-- @expect-value: Pure: ((1103, 103), (7, 7))
+with handler {
+  return x   -> return (x, x),
+  choose _ k -> do (a, _) <- k true in do (b, _) <- k false in return (a, b)
+} handle
+with handler {
+  return x s  -> return (x, s),
+  get _ k s   -> k s s,
+  put s k _   -> k () s,
+  twice _ k s -> do (a, s1) <- k 1 s in do (b, s2) <- k 2 (s1 + 100) in return (a * 1000 + b, s2)
+} from 0 handle
+do c <- !choose () in
+do n <- if c then !twice () else return 7 in
+!put (!get () + n) ;
+!get ()
