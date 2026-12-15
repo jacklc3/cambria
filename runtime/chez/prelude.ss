@@ -669,6 +669,8 @@
       (cond
         [(and (cb-frame? e) (or (eq? e target) (eq? (cb-frame-marker e) target)))
          (cond
+           [(and (cb-sframe? e) (null? inner))
+            (clause v (cb-sframe-state e) (cb-own-resumption k e) (cb-frame-k e) (cdr mk))]
            [(cb-sframe? e)
             (clause v (cb-sframe-state e) (cb-saved-resumption k inner e) (cb-frame-k e) (cdr mk))]
            [(exists (lambda (x) (or (cb-sframe? x) (cb-sunder? x))) inner)
@@ -709,6 +711,24 @@
                                                 (cb-remake-frame frame k2 mk2))
                                             mk2)))))]
                 [(v) (self v cb-id cb-pure-mk)])])
+      self)))
+
+;; cb-saved-resumption for a capture by a native frame with nothing inside it.
+(define (cb-own-resumption k frame)
+  (let ([owned #t])
+    (letrec ([self
+              (case-lambda
+                [(p k2 mk2)
+                 (if (and owned (eq? (cb-elem-ev (car mk2)) (cb-frame-below frame)))
+                     (begin
+                       (set! owned #f)
+                       (cb-frame-k-set! frame k2)
+                       (cb-sframe-state-set! frame (cb-pair-snd p))
+                       (k (cb-pair-fst p) (cons frame mk2)))
+                     (k (cb-pair-fst p)
+                        (cons (cb-make-sframe (cb-frame-handler frame) (cb-frame-marker frame) k2 mk2 (cb-pair-snd p))
+                              mk2)))]
+                [(p) (self p cb-id cb-pure-mk)])])
       self)))
 
 (define (cb-take-over inner saved frame state k2 mk2)
