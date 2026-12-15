@@ -29,6 +29,10 @@ casesDir    = "test/cases"
 examplesDir = "examples"
 tapeFile    = "test/random-tape.txt"
 
+-- The benchmarks at their committed (small) sizes.
+benchDirs :: [FilePath]
+benchDirs = ["bench/suite", "bench/multishot"]
+
 timeLimit :: Int
 timeLimit = 300
 
@@ -276,7 +280,7 @@ main = do
       exitFailure) [casesDir, examplesDir]
   draws <- map read . lines <$> readFile tapeFile
   files <- if null args
-    then (++) <$> findCases casesDir <*> findCases examplesDir
+    then concat <$> mapM findCases ([casesDir, examplesDir] ++ benchDirs)
     else return args
 
   render <- renderCheck draws

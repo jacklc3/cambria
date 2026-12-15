@@ -1,0 +1,57 @@
+-- The nth derivative of x^(n+1) at 2, chosen at run time, which is 2 (n+1)!
+-- cf. examples/partialdiff.cba: plus and mult resume twice, sub and deriv draw fresh names
+let n = 3 in
+let num n     = fun _ -> !num n in
+let var x     = fun _ -> !var x in
+let mult t u  = fun _ -> if !mult () then t () else u () in
+let deriv h u = fun _ -> case !deriv () of { inl x -> h (var x) (), inr _ -> u () } in
+let rec append (xs, ys) = case xs of {
+  []       -> return ys,
+  x :: xs' -> x :: append (xs', ys)
+} in
+let rec pmul (p, q) = case p of {
+          []      -> return [],
+          t :: p' -> append (mulTerm (t, q), pmul (p', q))
+        },
+        mulTerm ((c, m), q) = case q of {
+          []             -> return [],
+          (c', m') :: q' -> (c * c', append (m, m')) :: mulTerm ((c, m), q')
+        }
+in
+let rec monSubst ((a, q), m) = case m of {
+  []      -> return ((1, []) :: []),
+  x :: m' -> if x == a then pmul (q, monSubst ((a, q), m'))
+             else pmul ((1, x :: []) :: [], monSubst ((a, q), m'))
+} in
+let rec monDeriv (a, m) = case m of {
+  []      -> return [],
+  x :: m' -> do rest <- pmul ((1, x :: []) :: [], monDeriv (a, m')) in
+             if x == a then (1, m') :: rest else return rest
+} in
+let rec psubst ((a, q), p) = case p of {
+  []           -> return [],
+  (c, m) :: p' -> append (pmul ((c, []) :: [], monSubst ((a, q), m)), psubst ((a, q), p'))
+} in
+let rec pderiv (a, p) = case p of {
+  []           -> return [],
+  (c, m) :: p' -> append (pmul ((c, []) :: [], monDeriv (a, m)), pderiv (a, p'))
+} in
+let rec total p = case p of {
+  []           -> return 0,
+  (c, _) :: p' -> c + total p'
+} in
+let pdiff_handler = handler {
+  return v  -> return [],
+  num   c _ -> return ((c, []) :: []),
+  var   a _ -> return ((1, a :: []) :: []),
+  mult  _ k -> pmul (k true, k false),
+  deriv _ k -> do a <- !fresh () in
+               do body <- k (inl a) in
+               psubst ((a, k (inr ())), pderiv (a, body)),
+  finally p -> total p
+} in
+let run t = with [$var -> Name] pdiff_handler handle (t ()) in
+let rec power (m, x) = if m == 1 then return x else mult x (power (m - 1, x)) in
+let rec nthD (d, f) = if d == 0 then return f else nthD (d - 1, fun x -> deriv f x) in
+do g <- nthD (n, fun x -> power (n + 1, x)) in
+run (g (num 2))

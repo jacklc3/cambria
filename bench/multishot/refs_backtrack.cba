@@ -1,0 +1,34 @@
+-- All 2^n paths of binary choices, each allocating a reference per choice in a store written
+-- as a closure chain, as in examples/local_state_fun.cba; the store is inside choose, so each
+-- resumption sees the store as it was at capture, and every leaf reads back all n references
+let n = 4 in
+with handler { choose _ k -> k true + k false } handle
+with [$name -> Int] handler {
+  return x   -> return (fun _ -> return x),
+  fresh _ k  -> return (fun c -> k c (c + 1)),
+  eq (a,b) k -> k (a == b),
+  finally f  -> f 0
+} handle
+
+effect !fresh : Unit ~> $name.
+with [$loc -> $name] handler {
+  return x    -> return (fun _ -> return x),
+  get a k     -> return (fun s -> k (s a) s),
+  set (a,x) k -> return (fun s ->
+                   k () (fun b -> if !eq (a, b) then return x else s b)),
+  ref x k     -> do a <- !fresh () in return (fun s ->
+                   k a (fun b -> if !eq (a, b) then return x else s b)),
+  finally s   -> s (fun _ -> return 0)
+} handle
+
+effect !ref : Int ~> $loc.
+effect !get : $loc ~> Int.
+let rec sum rs = case rs of {
+  []       -> return 0,
+  r :: rs' -> !get r + sum rs'
+} in
+let rec walk (i, rs) =
+  if i == 0 then sum rs
+  else do r <- !ref (if !choose () then return i else i + i) in
+       walk (i - 1, r :: rs) in
+walk (n, [])

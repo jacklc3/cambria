@@ -1,0 +1,8 @@
+import args
+
+def benchmark(testSize: Int) { run: Int => Int }: Unit = commandLineArgs() match {
+  case Nil() => println(run(testSize))
+  case Cons(problemSize, _) =>
+    with crash("input size is not an integer")
+    println(run(problemSize.toInt))
+}

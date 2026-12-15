@@ -1,0 +1,16 @@
+-- All 2^n paths of binary choices, the state handler inside choose so each resumption
+-- sees the state as it was at capture; the result is the sum of the final states
+let n = 4 in
+let rec walk i =
+  if i == 0 then !get ()
+  else do b <- !choose () in
+       do s <- !get () in
+       do _ <- !put (if b then s + i else s + i + i) in
+       walk (i - 1) in
+with handler { choose _ k -> k true + k false } handle
+with handler {
+  return x  -> return (fun _ -> return x),
+  get _ k   -> return (fun s -> k s s),
+  put s k   -> return (fun _ -> k () s),
+  finally f -> f 0
+} handle walk n

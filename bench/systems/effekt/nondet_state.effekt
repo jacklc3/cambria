@@ -1,0 +1,25 @@
+import examples/benchmarks/runner
+
+effect Choose(): Bool
+effect Get(): Int
+effect Put(s: Int): Unit
+
+def walk(i: Int): Int / {Choose, Get, Put} =
+  if (i == 0) do Get()
+  else {
+    val b = do Choose()
+    val s = do Get()
+    do Put(if (b) s + i else s + i + i)
+    walk(i - 1)
+  }
+
+// The variable is inside the Choose handler, so each resumption sees its value at capture.
+def run(n: Int): Int =
+  try {
+    var s = 0
+    try { walk(n) }
+    with Get { () => resume(s) }
+    with Put { (x: Int) => s = x; resume(()) }
+  } with Choose { () => resume(true) + resume(false) }
+
+def main() = benchmark(4){run}

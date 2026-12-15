@@ -1,0 +1,36 @@
+-- A loop of n iterations written as one label and repeated gotos: each goto resumes the
+-- label's continuation again, under a store of references threaded by the handler outside
+-- cf. examples/jumps_sum.cba
+let n = 5 in
+with [$loc -> Name] handler {
+  return x     -> return (fun _ -> return x),
+  ref x k      -> do a <- !fresh () in
+                  return (fun s -> k a (winsert ((a, x), s))),
+  get a k      -> return (fun s -> k (wlookup (a, s)) s),
+  set (a, x) k -> return (fun s -> k () (winsert ((a, x), s))),
+  finally st   -> st wempty
+} handle
+
+effect !ref : Int ~> $loc.
+effect !get : $loc ~> Int.
+effect !set : $loc * Int ~> Unit.
+with [$ptr -> Name] handler {
+  return x  -> return (inl x),
+  goto a _  -> return (inr a),
+  label _ k -> do c <- !fresh () in
+    let rec jump _ = case k c of {
+      inl x -> return (inl x),
+      inr d -> if d == c then jump () else return (inr d)
+    } in jump ()
+} handle
+
+effect !label : Unit ~> $ptr.
+effect !goto  : $ptr ~> Void.
+do i <- !ref n in
+do acc <- !ref 0 in
+do top <- !label () in
+do x <- !get i in
+if x == 0 then !get acc
+else do _ <- !set (acc, !get acc + x) in
+     do _ <- !set (i, x - 1) in
+     absurd (!goto top)

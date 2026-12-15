@@ -1,0 +1,38 @@
+import examples/benchmarks/runner
+
+type Res {
+  Done(v: Int)
+  Jumped(l: Int)
+}
+
+effect Label(): Int
+effect Goto(l: Int): Res
+
+def run(n: Int): Int = {
+  var counter = 0
+  var i = n
+  var acc = 0
+  val r = try {
+    val top = do Label()
+    if (i == 0) Done(acc)
+    else {
+      acc = acc + i
+      i = i - 1
+      do Goto(top)
+    }
+  } with Label { () =>
+    counter = counter + 1
+    val c = counter
+    def jump(): Res = resume(c) match {
+      case Jumped(d) and d == c => jump()
+      case other => other
+    }
+    jump()
+  } with Goto { (l: Int) => Jumped(l) }
+  r match {
+    case Done(x) => x
+    case Jumped(_) => -1
+  }
+}
+
+def main() = benchmark(5){run}
