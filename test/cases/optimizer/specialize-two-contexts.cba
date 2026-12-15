@@ -1,0 +1,7 @@
+-- One function called under two different handlers for its operation.
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (3, 30)
+let rec sum n = if n == 0 then return 0 else do a <- !ask () in do r <- sum (n - 1) in return (a + r) in
+do x <- with handler { ask _ k -> k 1 } handle sum 3 in
+do y <- with handler { ask _ k -> k 10 } handle sum 3 in
+return (x, y)

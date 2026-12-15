@@ -1,0 +1,7 @@
+-- A function called under a handler that resumes under a new handler for its operation is not specialized on the outer one.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 300
+let rec sum n = if n == 0 then return 0 else do _ <- !other () in do a <- !ask () in do r <- sum (n - 1) in return (a + r) in
+with handler { ask _ k -> k 1 } handle
+with handler { other _ k -> with handler { ask _ k2 -> k2 100 } handle k () } handle
+sum 3

@@ -1,0 +1,6 @@
+-- A specialized recursive function passes itself to a function that calls it.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 12
+let apply (f, x) = f x in
+let rec walk n = if n == 0 then return 0 else do a <- !ask () in do b <- apply (walk, n - 1) in return (a + b) in
+with handler { ask _ k -> k 3 } handle walk 4

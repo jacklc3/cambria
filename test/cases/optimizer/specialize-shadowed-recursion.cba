@@ -1,0 +1,7 @@
+-- A recursive function calls itself under a handler for the operation it performs, so each level answers differently.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 101
+let rec f x =
+  if x == 0 then !ask ()
+  else do a <- !ask () in do b <- with handler { ask _ k -> k (x * 10) } handle f (x - 1) in return (a + b) in
+with handler { ask _ k -> k 1 } handle f 4

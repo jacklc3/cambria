@@ -1,0 +1,7 @@
+-- A continuation through a specialized function is captured outside its known handler and resumed under another one.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 12
+let rec sum n = if n == 0 then return 0 else do g <- !grab n in do a <- !ask () in do r <- sum (n - 1) in return (a + g + r) in
+do f <- with handler { return x -> return (fun _ -> return x), grab _ k -> return (fun v -> k v v) } handle
+        with handler { ask _ k -> k 1 } handle sum 2 in
+with handler { ask _ k -> k 100 } handle f 5

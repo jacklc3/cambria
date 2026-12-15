@@ -1,0 +1,10 @@
+-- A specialized function performs an operation handled by a handler in between that resumes twice.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 6242600
+let rec walk n =
+  if n == 0 then return 0
+  else do b <- !decide () in do a <- !ask () in do r <- walk (n - 1) in
+       if b then return (r + a) else return (r * 3) in
+with handler { ask _ k -> k 2 } handle
+with handler { decide _ k -> do x <- k true in do y <- k false in return (x * 100 + y) } handle
+walk 3

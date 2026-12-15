@@ -1,0 +1,9 @@
+-- bench/optimizer/reader.cba with the reader 100 handlers out, each for another operation.
+let size = 3000000 in
+let rec loop (i, acc) =
+  if i == 0 then return acc
+  else do x <- !ask () in loop (i - 1, acc + x) in
+let rec nest d =
+  if d == 0 then loop (size, 0)
+  else with handler { return x -> return x, other _ k -> k () } handle nest (d - 1) in
+with handler { ask _ k -> k 1 } handle nest 100

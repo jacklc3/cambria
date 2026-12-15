@@ -1,0 +1,8 @@
+-- A specialized function returns a closure performing the operation, which runs under another handler.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 107
+let rec mk n =
+  if n == 0 then return (fun v -> do a <- !ask () in return (a + v))
+  else do a <- !ask () in mk (n - a) in
+do g <- with handler { ask _ k -> k 1 } handle mk 3 in
+with handler { ask _ k -> k 7 } handle g 100

@@ -12,19 +12,43 @@ import qualified Data.Set as Set
 import Syntax.Core (Ground(..), Ident, Op, Side(..))
 import Compiler.IR
 
-type Fresh = State Int
+-- budget: how many more IR nodes specialization may copy.
+data Supply = Supply { next :: Int, budget :: Int }
+
+type Fresh = State Supply
 
 optimize :: Comp -> Comp
-optimize c = evalState (pipeline c) 0
+optimize c = evalState (pipeline c) (Supply 0 (2000 + 4 * size c))
   where
     pipeline = rename Map.empty >=> cleanup >=> resolve >=> cleanup >=> resolve >=> cleanup >=> cleanup
     cleanup = direct . simplify
 
 fresh :: Ident -> Fresh Ident
-fresh x = state (\n -> (takeWhile (/= '#') x ++ "#" ++ show n, n + 1))
+fresh x = (\n -> takeWhile (/= '#') x ++ "#" ++ show n) <$> tick
 
 tick :: Fresh Int
-tick = state (\n -> (n, n + 1))
+tick = state (\s -> (next s, s { next = next s + 1 }))
+
+spend :: Int -> Fresh Bool
+spend n = state (\s -> if n <= budget s then (True, s { budget = budget s - n }) else (False, s))
+
+size :: Comp -> Int
+size (Comp _ s) = 1 + case s of
+  Return v         -> valueSize v
+  Perform _ v      -> valueSize v
+  Do _ c1 c2       -> size c1 + size c2
+  If v c1 c2       -> valueSize v + size c1 + size c2
+  Case v _ c1 _ c2 -> valueSize v + size c1 + size c2
+  App f v          -> valueSize f + valueSize v
+  Handle h c       -> valueSize h + size c
+  where
+    valueSize = \case
+      Lit g     -> 1 + sum (fmap valueSize g)
+      Fun _ c   -> size c
+      Rec _ _ c -> size c
+      Handler h -> size (snd (retClause h)) + sum (map (size . body) (opClauses h))
+                   + maybe 0 (size . snd) (finClause h)
+      _         -> 1
 
 -- Gives every binder a fresh name; env maps the variables in scope to their new names.
 rename :: Map.Map Ident Ident -> Comp -> Fresh Comp
@@ -166,13 +190,13 @@ simplifyWith occ = comp
         , finClause = fmap (fmap (comp sub)) (finClause h)
         }
 
-    substitutable x v = case Map.findWithDefault 0 x (uses occ) of
-      0 -> True
-      1 -> atomic v || not (x `Set.member` underLambda occ) || isFun v
-      _ -> atomic v
-    isFun = \case
-      Fun _ _ -> True
-      _       -> False
+    -- A recursive function keeps its name, by which calls of it are specialized.
+    substitutable x v = case (Map.findWithDefault 0 x (uses occ), v) of
+      (0, _)       -> True
+      (_, Rec {})  -> False
+      (1, Fun {})  -> True
+      (1, _)       -> atomic v || not (x `Set.member` underLambda occ)
+      _            -> atomic v
 
 -- The functions bound by name: let-bound function values and recursive functions' own names.
 functions :: Comp -> Map.Map Ident Comp
@@ -305,14 +329,29 @@ shapeDirect fs dir = \case
   Case _ _ c1 _ c2 -> dir c1 && dir c2
   App (Prim _) _   -> True
   App (Var f) _    -> f `Set.member` fs
+  App (Rec f _ _) _ -> f `Set.member` fs
   App _ _          -> False
   Handle _ _       -> False
 
 -- known: for each operation whose innermost handler is statically known and has a clause that can run
--- at the operation, that handler's number and clause. handlers: let-bound handler values.
+-- at the operation, that handler's number and clause. handlers and named: let-bound handler and
+-- function values. specialized: the copies of functions in scope, by function and the handlers they
+-- assume. depth: how many copies of each function enclose this point.
 data Env = Env
-  { known    :: Map.Map Op (Int, OpClause)
-  , handlers :: Map.Map Ident Handler
+  { known       :: Map.Map Op (Int, OpClause)
+  , handlers    :: Map.Map Ident Handler
+  , named       :: Map.Map Ident Function
+  , specialized :: Map.Map (Int, [(Op, Int)]) Ident
+  , depth       :: Map.Map Int Int
+  }
+
+-- ops: the operations the body performs outside function values, directly or by calling a named function.
+data Function = Function
+  { number :: Int
+  , param  :: Ident
+  , self   :: Maybe Ident
+  , code   :: Comp
+  , ops    :: Set.Set Op
   }
 
 -- Replaces each operation whose handler is statically known by the handler's clause, when the clause
@@ -322,8 +361,12 @@ data Env = Env
 -- Each handle in between must not handle it, and must resume its continuations in place (see
 -- resumesInPlace): a continuation captured by it holds the frames up to it only, which could otherwise
 -- be resumed under another handler for the operation.
+--
+-- A call of a named function where the handlers of some operations it performs are known is replaced
+-- by a call of a copy of the function resolved against them, since its body runs where it is called.
+-- A recursive function's copy calls itself where the original would, under the same handlers.
 resolve :: Comp -> Fresh Comp
-resolve = comp (Env mempty mempty)
+resolve = comp (Env mempty mempty mempty mempty mempty)
   where
     comp env (Comp d s) = Comp d <$> case s of
       Return v -> Return <$> value env v
@@ -336,13 +379,26 @@ resolve = comp (Env mempty mempty)
         Nothing -> Perform o <$> value env v
       Do x c1 c2 -> do
         c1' <- comp env c1
-        let env' = case shape c1' of
-              Return (Handler h) -> env { handlers = Map.insert x h (handlers env) }
-              _                  -> env
+        env' <- case shape c1' of
+          Return (Handler h) -> return env { handlers = Map.insert x h (handlers env) }
+          Return (Fun p b)   -> define x p Nothing b env
+          Return (Rec r p b) -> define x p (Just r) b env
+          _                  -> return env
         Do x c1' <$> comp env' c2
       If v c1 c2 -> If <$> value env v <*> comp env c1 <*> comp env c2
       Case v x1 c1 x2 c2 -> Case <$> value env v <*> pure x1 <*> comp env c1 <*> pure x2 <*> comp env c2
-      App f v -> App <$> value env f <*> value env v
+      App f v -> do
+        v' <- value env v
+        case f of
+          Var g | Just fn <- Map.lookup g (named env), key@(_ : _) <- assumed env fn ->
+            case Map.lookup (number fn, key) (specialized env) of
+              Just g' -> return (App (Var g') v')
+              Nothing
+                | Map.findWithDefault 0 (number fn) (depth env) < 2 -> do
+                    ok <- spend (size (code fn))
+                    if ok then specialize env g fn key v' else return (App f v')
+                | otherwise -> return (App f v')
+          _ -> (`App` v') <$> value env f
       Handle (Handler h) c -> do
         h' <- handler env h
         n  <- tick
@@ -361,6 +417,27 @@ resolve = comp (Env mempty mempty)
 
     outside env = env { known = mempty }
 
+    define x p r b env = do
+      n <- tick
+      let fn = Function n p r b (performed (named env) b)
+      return env { named = Map.insert x fn (named env) }
+
+    assumed env fn = [ (o, n) | o <- Set.toList (ops fn), Just (n, _) <- [Map.lookup o (known env)] ]
+
+    -- g names the function where it is called, so the copy refers to the function by g.
+    specialize env g fn key v = do
+      x' <- fresh (param fn)
+      let env' = env { depth = Map.insertWith (+) (number fn) 1 (depth env) }
+      case self fn of
+        Nothing -> do
+          b <- rename (Map.singleton (param fn) x') (code fn)
+          (\b' -> App (Fun x' b') v) <$> comp env' b
+        Just r -> do
+          g' <- fresh g
+          b <- rename (Map.fromList [(param fn, x'), (r, g)]) (code fn)
+          b' <- comp env' { specialized = Map.insert (number fn, key) g' (specialized env) } b
+          return (App (Rec g' x' b') v)
+
     -- A handler's clauses run where its handle is, outside the handler.
     handler env h = do
       ret <- traverse (comp env) (retClause h)
@@ -374,6 +451,18 @@ resolve = comp (Env mempty mempty)
             | resumption oc == TailResumptive && isDirect (body oc) = Map.insert (op oc) (n, oc)
             | otherwise                                            = Map.delete (op oc)
       in  env { known = foldr enter outer (opClauses h) }
+
+performed :: Map.Map Ident Function -> Comp -> Set.Set Op
+performed fs (Comp _ s) = case s of
+  Perform o _        -> Set.singleton o
+  Do _ c1 c2         -> performed fs c1 <> performed fs c2
+  If _ c1 c2         -> performed fs c1 <> performed fs c2
+  Case _ _ c1 _ c2   -> performed fs c1 <> performed fs c2
+  App (Var f) _      -> foldMap ops (Map.lookup f fs)
+  Handle (Handler h) c -> performed fs c <> performed fs (snd (retClause h))
+                          <> foldMap (performed fs . body) (opClauses h) <> foldMap (performed fs . snd) (finClause h)
+  Handle _ c         -> performed fs c
+  _                  -> mempty
 
 -- k is only ever called, and not under a handle, so a resumption runs where the clause runs and the
 -- resumed computation sees the same handlers outside the clause's handler as when it was captured.
