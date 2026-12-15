@@ -52,9 +52,6 @@ generalizeComp tc = do
       genEV = free EV (value tc') Set.\\ (free EV ctx' <> free EV (effects tc'))
   return $ Forall genTV genEV (value tc')
 
-generalizeValue :: ValueType -> Infer Scheme
-generalizeValue t = generalizeComp (TComp t (Closed mempty))
-
 freshen :: Map.Map Ident ValueType -> Computation -> Infer (Map.Map Ident ValueType, Computation)
 freshen sigma c = do
   ren <- Map.traverseWithKey (\p _ -> freshParam p) sigma
@@ -104,14 +101,13 @@ inferComp = \case
     t2 <- extendVariable x2 (Forall mempty mempty tr') (inferComp c2)
     unify t1 t2
     applySubst t1
-  -- the scrutinee is a value, so its components generalise as under a do
   CCasePair v x1 x2 c -> do
     t1 <- fresh
     t2 <- fresh
     checkValue v (TPair t1 t2)
-    sc1 <- generalizeValue t1
-    sc2 <- generalizeValue t2
-    extendVariable x1 sc1 $ extendVariable x2 sc2 $ inferComp c
+    t1' <- applySubst t1
+    t2' <- applySubst t2
+    extendVariable x1 (Forall mempty mempty t1') $ extendVariable x2 (Forall mempty mempty t2') $ inferComp c
   CEffect op ar c -> do
     tc <- inferComp c
     case Map.lookup op (effectOps (effects tc)) of
