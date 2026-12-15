@@ -1,0 +1,14 @@
+-- A continuation holding a stateful handler with an aborting branch is resumed twice: each resumption
+-- runs from the state at the capture and aborts with its own result.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 7484
+let rec run a = do a2 <- !next a in run a2 in
+with handler {
+  return x   -> return x,
+  choose _ k -> do a <- k 1 in do b <- k 2 in return (a * 100 + b)
+} handle
+with handler {
+  return x s -> return x,
+  next a k s -> if s > 3 then return (a * 10 + s) else k (a + s) (s + 1)
+} from 0 handle
+do c <- !choose () in run c

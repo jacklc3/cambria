@@ -1,0 +1,10 @@
+-- A function-carrier handler with a finally clause that continues after applying the carrier: an
+-- aborting branch's result goes through the rest of the finally clause.
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (200, 1)
+let rec count a = do c <- !next () in count (a + c) in
+with handler {
+  return x  -> return (fun s -> return (x, s)),
+  next _ k  -> return (fun s -> if s == 0 then return (s + 100, s) else k s (s - 1)),
+  finally f -> do p <- f 5 in return (fst p * 2, snd p + 1)
+} handle count 0

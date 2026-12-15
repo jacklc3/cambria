@@ -1,0 +1,11 @@
+-- A multi-shot handler outside an aborting one: one resumption aborts, the other returns normally
+-- through the aborting handler's return clause.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 15001
+with handler {
+  return x    -> return x,
+  choose _ k  -> do a <- k true in do b <- k false in return (a + b * 1000)
+} handle
+with handler { return x -> return (x + 10), fail _ _ -> return 1 } handle
+do b <- !choose () in
+if b then !fail () else return 5

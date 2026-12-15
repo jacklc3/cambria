@@ -573,10 +573,12 @@
 
 ;; general clauses capture the continuation; pure and in-place ones are tail-resumptive and run at the
 ;; operation, the in-place one under an element that makes a capture inside it include the operation.
+;; A select clause also runs at the operation, and calls cb-escape where it abandons the continuation.
 (define (cb-entry kind clause marker below i)
   (case kind
     [(general) (lambda (v k mk) (cb-yield marker i clause v k mk))]
     [(pure) (lambda (v k mk) (k (clause v) mk))]
+    [(select) (lambda (v k mk) (clause v k mk marker))]
     [else (lambda (v k mk) (clause v cb-return (cons (make-cb-under below k marker) mk)))]))
 
 (define (cb-make-frame h marker k mk)
@@ -594,6 +596,7 @@
 (define (cb-state-entry kind clause frame below i)
   (case kind
     [(general) (lambda (v k mk) (cb-yield frame i clause v k mk))]
+    [(select) (lambda (v k mk) (clause v (cb-sframe-state frame) k mk frame))]
     [(pure-kept) (cb-entry 'pure clause (cb-frame-marker frame) below i)]
     [(inplace-kept) (cb-entry 'inplace clause (cb-frame-marker frame) below i)]
     [(pure) (lambda (v k mk)
@@ -689,6 +692,20 @@
               (not (eq? (vector-ref (cb-elem-ev e) i) (vector-ref (cb-slice-bottom e) i))))
          (walk (cb-unslice mk) inner native)]
         [else (walk (cdr mk) (cons e inner) (or native (cb-sframe? e) (cb-sunder? e)))]))))
+
+;; The continuation outside the frame target, or the frame marked target, and the elements beyond it,
+;; for a clause of op i that never resumes: the elements up to the frame are dropped, with the states
+;; of any native frames among them, as a capture that is never resumed drops them.
+(define (cb-escape target i mk)
+  (let walk ([mk mk])
+    (let ([e (car mk)])
+      (cond
+        [(and (cb-frame? e) (or (eq? e target) (eq? (cb-frame-marker e) target)))
+         (values (cb-frame-k e) (cdr mk))]
+        [(and (cb-slice? e)
+              (not (eq? (vector-ref (cb-elem-ev e) i) (vector-ref (cb-slice-bottom e) i))))
+         (walk (cb-unslice mk))]
+        [else (walk (cdr mk))]))))
 
 ;; cb-saved-resumption for a capture whose only inner element is the native frame s.
 (define (cb-one-resumption k s frame)

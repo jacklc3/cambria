@@ -1,0 +1,6 @@
+-- An aborting clause performs its own operation, which the next handler out handles.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 15
+with handler { return x -> return (x + 1), done r _ -> return (r * 3) } handle
+with handler { return x -> return (x + 2), done r _ -> !done (r + 1) } handle
+do a <- !done 4 in return (a + 100)

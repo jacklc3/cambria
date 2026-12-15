@@ -1,0 +1,12 @@
+-- An aborting handler installed inside another handler's clause.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 15
+with handler {
+  return x -> return x,
+  ask _ k  -> do v <- with handler { return x -> return (x + 1), done r _ -> return r } handle
+                      (do _ <- !done 5 in return 0) in
+              k v
+} handle
+do a <- !ask () in
+do b <- !ask () in
+return (a * 2 + b)

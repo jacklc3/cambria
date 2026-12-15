@@ -1,0 +1,9 @@
+-- A clause that never resumes: the handle's result is the clause's, and the return clause does not run.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 7
+let rec product xs = case xs of {
+  []      -> return 1,
+  y :: ys -> if y == 0 then !done y else y * product ys
+} in
+with handler { return x -> return (x + 1000), done r _ -> return (r + 7) } handle
+do a <- product (3 :: 4 :: 0 :: 5 :: []) in return (a + 1)

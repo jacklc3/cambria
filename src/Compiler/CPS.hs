@@ -12,7 +12,7 @@ import Syntax.Core (Ground(..), Ident, Op, Side(..))
 import Primitives (aliases, inbuiltOps, primitives)
 import Compiler.IR
 import Compiler.Scheme
-import Compiler.State (freeValue)
+import Compiler.State (freeComp, freeValue)
 
 -- The index of each operation in the evidence vectors.
 type Indices = Map.Map Op Int
@@ -176,7 +176,14 @@ stateClause ix sc = call "vector" [Atom (show (ix Map.! stateOp sc)), sym tag, p
       TailResumptive
         | isDirect c -> ("pure", lambda [x, s] (stateTails ix c))
         | otherwise  -> ("inplace", lambda [x, s, k, mk] (comp ix c))
+      _ | Just e <- selective ix (stateOp sc) (Just (stateCont sc)) resume c ->
+            ("select", lambda [x, s, k, mk, target] e)
       _ -> ("general", lambda [x, s, contVar, k, mk] (comp ix c))
+    resume = \case
+      Lit (GPair v w) -> List [Atom "begin", call "cb-sframe-state-set!" [target, value ix w], List [k, value ix v, mk]]
+      p -> let1 [(Atom "p", value ix p)]
+             (List [ Atom "begin", call "cb-sframe-state-set!" [target, call "cb-pair-snd" [Atom "p"]]
+                   , List [k, call "cb-pair-fst" [Atom "p"], mk] ])
     contVar
       | stateArg sc == stateCont sc = Atom "shadowed-k"
       | otherwise                   = var (stateCont sc)
@@ -198,11 +205,36 @@ clause ix (OpClause o x r kind c) = call "vector" [Atom (show (ix Map.! o)), sym
       TailResumptive
         | isDirect c -> ("pure", lambda [var x] (direct ix c))
         | otherwise  -> ("inplace", lambda [var x, k, mk] (comp ix c))
+      _ | Just e <- selective ix o (if x == r then Nothing else Just r) (\v -> List [k, value ix v, mk]) c ->
+            ("select", lambda [var x, k, mk, target] e)
       _ -> ("general", lambda [var x, contVar, k, mk] (comp ix c))
     -- When both clause variables have the same name the argument shadows the continuation.
     contVar
       | x == r    = Atom "shadowed-k"
       | otherwise = var r
+
+target :: SExpr
+target = Atom "target"
+
+-- A clause that decides by direct computations, which perform nothing and so capture nothing, between
+-- tail calls of its continuation r and leaves where r does not occur. It runs at the operation: a tail
+-- call continues the operation's continuation, and any other leaf first discards the elements up to
+-- the handler's frame (target), as the capture it never resumes would, and runs outside the frame.
+selective :: Indices -> Op -> Maybe Ident -> (Value -> SExpr) -> Comp -> Maybe SExpr
+selective ix o r resume = go
+  where
+    absent fv = maybe True (`Set.notMember` fv) r
+    go c@(Comp _ s)
+      | absent (freeComp c) =
+          Just (List [ Atom "let-values", List [List [List [k, mk], call "cb-escape" [target, Atom (show (ix Map.! o)), mk]]]
+                     , comp ix c ])
+      | otherwise = case s of
+          App (Var f) v | Just f == r, absent (freeValue v) -> Just (resume v)
+          Do x c1 c2 | isDirect c1, Just x /= r, absent (freeComp c1) -> let1 [(var x, direct ix c1)] <$> go c2
+          If v c1 c2 | absent (freeValue v) -> (\e1 e2 -> List [Atom "if", value ix v, e1, e2]) <$> go c1 <*> go c2
+          Case v x1 c1 x2 c2 | absent (freeValue v), Just x1 /= r, Just x2 /= r ->
+            (\e1 e2 -> caseOf ix v x1 e1 x2 e2) <$> go c1 <*> go c2
+          _ -> Nothing
 
 ground :: Indices -> Ground Value -> SExpr
 ground ix = \case

@@ -1,0 +1,8 @@
+-- A stateful clause that resumes with a new state or aborts with a result that reads the state.
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (110, 5)
+let rec run a = do a2 <- !next a in run a2 in
+with handler {
+  return x s -> return (x, s),
+  next a k s -> if s > 4 then return (a * 10, s) else k (a + s) (s + 1)
+} from 0 handle run 1

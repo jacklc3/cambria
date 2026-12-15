@@ -1,0 +1,8 @@
+-- A clause that resumes in tail position on one branch and abandons the continuation on the other.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 3100
+let rec go i = do v <- !check i in go (i + v) in
+with handler {
+  return x  -> return (x + 1000),
+  check i k -> if i > 20 then return (i * 100) else k (i + 1)
+} handle go 1

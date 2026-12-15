@@ -1,0 +1,9 @@
+-- The finally clause of the handler that aborts runs on the clause's result; its return clause does not.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 35
+with handler {
+  return x  -> return (x + 1),
+  done r _  -> return (r * 10),
+  finally y -> return (y + 5)
+} handle
+do a <- !done 3 in return (a + 100)

@@ -1,0 +1,6 @@
+-- An abort performed inside a tail-resumptive clause of another handler discards the suspended clause.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 1007
+with handler { return x -> return (x * 3), done r _ -> return (r + 1000) } handle
+with handler { return x -> return (x * 2), ask _ k -> do v <- !done 7 in k v } handle
+do a <- !ask () in return (a + 1)

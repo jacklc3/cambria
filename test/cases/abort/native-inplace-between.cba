@@ -1,0 +1,11 @@
+-- An abort performed inside a tail-resumptive clause of a stateful handler discards the clause and the
+-- handler's state.
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (0, 1003)
+let rec loop i = do _ <- !tick () in loop (i + 1) in
+with handler { return x -> return x, stop v _ -> return (0, v + 1000) } handle
+with handler {
+  return x s -> return (x, s),
+  tick _ k s -> do _ <- (if s > 2 then !stop s else return ()) in k () (s + 1)
+} from 0 handle
+loop 0

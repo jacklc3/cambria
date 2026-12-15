@@ -1,0 +1,13 @@
+-- An aborting clause performs an operation whose handler resumes twice: the captured continuation is
+-- the rest of the clause outside its handler, without the discarded frames.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 67
+with handler {
+  return x   -> return x,
+  choose _ k -> do a <- k 1 in do b <- k 2 in return (a * 10 + b)
+} handle
+with handler { return x -> return (x + 100), stop _ _ -> do v <- !choose () in return (v + 5) } handle
+with handler { return x -> return (x + 1000), tick _ k -> k () } handle
+do _ <- !tick () in
+do x <- !stop () in
+return (x + 7)

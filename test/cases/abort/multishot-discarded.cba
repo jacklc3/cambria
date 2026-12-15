@@ -1,0 +1,11 @@
+-- An abort discards a multi-shot handler between the operation and its handler, in the middle of its
+-- first resumption, so the second resumption never happens.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 0
+with handler { return x -> return (x + 7), fail _ _ -> return 0 } handle
+with handler {
+  return x   -> return x,
+  choose _ k -> do a <- k true in do b <- k false in return (a + b)
+} handle
+do b <- !choose () in
+if b then return 1 else !fail ()

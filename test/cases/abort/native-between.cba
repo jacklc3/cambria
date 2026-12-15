@@ -1,0 +1,15 @@
+-- A stateful handler between an aborting operation and its handler is discarded with its state, and
+-- its return clause does not run.
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (10, 1)
+let rec loop i =
+  do s <- !get () in
+  do _ <- !put (s + i) in
+  if i == 5 then !stop s else loop (i + 1) in
+with handler { return x -> return (x, 0), stop v _ -> return (v, 1) } handle
+with handler {
+  return x s -> return (x + s),
+  get _ k s  -> k s s,
+  put t k s  -> k () t
+} from 0 handle
+loop 1

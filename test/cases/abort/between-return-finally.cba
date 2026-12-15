@@ -1,0 +1,13 @@
+-- The handlers between an aborting operation and its handler are discarded: neither their return
+-- clauses nor their finally clauses run.
+-- @expect-type: (Int * Int)!{ print : Str ~> Unit }
+-- @expect-value: Pure: (7, 1)
+with handler { return x -> return (x, 0), done r _ -> return (r, 1) } handle
+with handler {
+  return x  -> return (x + 100),
+  finally y -> do _ <- !print "inner finally" in return (y * 1000)
+} handle
+with handler { return x -> return (x + 10), tick _ k -> k () } handle
+do _ <- !tick () in
+do r <- !done 7 in
+return (r + 1)

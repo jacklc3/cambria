@@ -1,0 +1,14 @@
+-- An abort to a handler inside a resumed slice of the continuation: the frames inside the slice and
+-- above the handler are discarded, and the capturing handler outside still runs its clause.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 102
+with handler { return x -> return (x * 2), done r _ -> return (r + 1000) } handle
+with handler { return x -> return x, yield _ k -> do r <- k () in return (r + 1) } handle
+with handler { return x -> return (x + 10), fail _ _ -> return 50 } handle
+with handler { return x -> return (x + 20), tick _ k -> k () } handle
+with handler { return x -> return (x + 30), tock _ k -> k () } handle
+do _ <- !yield () in
+do _ <- !tick () in
+do _ <- !tock () in
+do x <- !fail () in
+return (x + 5)

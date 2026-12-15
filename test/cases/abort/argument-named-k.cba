@@ -1,0 +1,9 @@
+-- A clause whose argument has the continuation's name never resumes: it applies the argument, outside
+-- the handlers between, whose return clauses do not run.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 42
+with handler { return x -> return (x + 1000), app k k -> k 1 } handle
+with handler { return x -> return (x + 100), tick _ k -> k () } handle
+do _ <- !tick () in
+do r <- !app (fun n -> return (n + 41)) in
+return (r * 2)

@@ -18,7 +18,7 @@
 -- only used where the handle's result is applied at once, do g <- with h handle c in g v.
 -- Every function the carrier returns is then applied at once to the state, so running the clause
 -- with the state as an argument performs the same operations in the same order.
-module Compiler.State (natives, freeValue) where
+module Compiler.State (natives, freeComp, freeValue) where
 
 import Control.Monad (guard)
 import Control.Monad.State (State, evalState, state)

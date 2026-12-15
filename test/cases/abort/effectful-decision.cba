@@ -1,0 +1,6 @@
+-- A clause that performs an operation before deciding whether to resume still captures its continuation.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 2100
+with handler { return x -> return x, flip _ k -> do a <- k true in do b <- k false in return (a * 100 + b) } handle
+with handler { return x -> return (x + 1), op _ k -> do b <- !flip () in if b then k 10 else return 0 } handle
+do a <- !op () in return (a * 2)

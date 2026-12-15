@@ -1,0 +1,13 @@
+-- A resumed capture of several handlers stands as one slice of the continuation; an abort to a handler
+-- outside it skips the slice whole.
+-- @expect-type: Int!{}
+-- @expect-value: Pure: 1003
+with handler { return x -> return (x * 2), done r _ -> return (r + 1000) } handle
+with handler { return x -> return x, yield _ k -> do r <- k () in return (r + 1) } handle
+with handler { return x -> return (x + 10), fail _ _ -> return 50 } handle
+with handler { return x -> return (x + 20), tick _ k -> k () } handle
+with handler { return x -> return (x + 30), tock _ k -> k () } handle
+do _ <- !yield () in
+do _ <- !tick () in
+do _ <- !tock () in
+!done 3
