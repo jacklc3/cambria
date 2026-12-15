@@ -5,7 +5,8 @@
 --
 -- A handler has a native form when:
 --   * every leaf of its return clause's tail context returns a function value, fun s -> r;
---   * every leaf of each operation clause's tail context with continuation k either returns a function
+--   * each operation clause is tail-resumptive (which resumes with the state unchanged), or every leaf
+--     of its tail context with continuation k either returns a function
 --     value fun s -> b or calls k v, which resumes with the state unchanged; k occurs nowhere else in
 --     the tail context, and in each b only as do f <- k v in f s', with f nowhere else, which resumes
 --     with state s'; s' may be computed between the two by direct computations that cannot fail or
@@ -85,7 +86,7 @@ nativeComps n = do
 recognize :: Handler -> Fresh (Maybe Native)
 recognize h = do
   sr <- fresh
-  ss <- mapM (const fresh) (opClauses h)
+  ss <- mapM (const ((,) <$> fresh <*> fresh)) (opClauses h)
   return $ do
     st <- startOf (finClause h)
     let (xr, cr) = retClause h
@@ -93,8 +94,14 @@ recognize h = do
     scs <- sequence (zipWith stateClause ss (opClauses h))
     return (Native (xr, sr, cr') scs st)
 
-stateClause :: Ident -> OpClause -> Maybe StateClause
-stateClause s oc = do
+-- The IR's tail-resumptive clauses already return the value they resume with.
+stateClause :: (Ident, Ident) -> OpClause -> Maybe StateClause
+stateClause (s, r) oc
+  | resumption oc == TailResumptive =
+      let b = body oc
+      in  Just (StateClause (op oc) (arg oc) s (cont oc) TailResumptive
+                 (Comp (isDirect b) (Do r b (Comp True (Return (Lit (GPair (Var r) (Var s))))))))
+stateClause (s, _) oc = do
   let k = cont oc
   b <- carrier (Just k) s (body oc)
   let kind | tailCalls k b = TailResumptive

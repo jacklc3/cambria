@@ -1,0 +1,21 @@
+-- Clauses of a carrier handler that resume at once keep the state; one performs an operation captured by
+-- a multi-shot handler outside, and each resumption keeps the state at the capture.
+-- @expect-type: ((Int * Int) * (Int * Int))!{}
+-- @expect-value: Pure: ((14, 14), (15, 15))
+with handler {
+  return x   -> return (x, x),
+  choose _ k -> do (a, _) <- k true in do (b, _) <- k false in return (a, b)
+} handle
+with handler {
+  return x  -> return (fun s -> return (x, s)),
+  get _ k   -> return (fun s -> k s s),
+  put s k   -> return (fun _ -> k () s),
+  pick _ k  -> do b <- !choose () in do d <- if b then return 1 else return 2 in k d,
+  three _ k -> k (1 + 2),
+  finally f -> f 10
+} handle
+do n <- !pick () in
+!put (!get () + n) ;
+do m <- !pick () in
+!put (!get () * m + !three ()) ;
+!get ()
