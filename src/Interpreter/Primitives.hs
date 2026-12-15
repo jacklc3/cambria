@@ -5,7 +5,6 @@ import Data.Unique (hashUnique)
 
 import Syntax.Core hiding (Value(..))
 import Interpreter.Value
-import Interpreter.Semantics (evalValue)
 import qualified Syntax.Core as C
 import Primitives (aliases)
 
@@ -71,8 +70,8 @@ implementations = Map.fromList
     ints  f (VGround (GPair (VGround (GInt x)) (VGround (GInt y))))   = f x y
     bools f (VGround (GPair (VGround (GBool x)) (VGround (GBool y)))) = f x y
     prim name f = (name, VPrim f)
-    derive x1 x2 = evalValue (Env mempty)
-      (C.VFun "_p" (C.CCasePair (C.VVar "_p") x1 x2 (C.CReturn (C.VVar "_x"))))
+    derive x1 x2 =
+      VClosure "_p" (C.CCasePair (C.VVar "_p") x1 x2 (C.CReturn (C.VVar "_x"))) (Env mempty)
 
 initialEnv :: Env
 initialEnv = Env (implementations <> Map.map (implementations Map.!) aliases)
