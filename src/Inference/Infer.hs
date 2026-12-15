@@ -2,10 +2,9 @@
 
 module Inference.Infer where
 
-import Control.Applicative (liftA2)
 import Control.Monad (foldM, unless)
 import Control.Monad.Except (throwError)
-import Control.Monad.Reader (ask, local)
+import Control.Monad.Reader (asks, local)
 import qualified Data.Map as Map
 import qualified Data.Set as Set
 
@@ -30,8 +29,8 @@ infer c = runInfer initialCtx $ do
 
 lookupVariable :: Ident -> Infer ValueType
 lookupVariable x = do
-  variables <- ask
-  case Map.lookup x variables of
+  ctx <- asks variables
+  case Map.lookup x ctx of
     Just sc -> do
       t <- instantiate sc
       applySubst t
@@ -44,53 +43,32 @@ instantiate (Forall tv ev t) = do
   return $ apply (Effect se) $ apply (Type st) t
 
 extendVariable :: Ident -> Scheme -> Infer a -> Infer a
-extendVariable x sc = local (Map.insert x sc)
+extendVariable x sc = local (\env -> env { variables = Map.insert x sc (variables env) })
 
 generalizeComp :: CompType -> Infer Scheme
 generalizeComp tc = do
-  ctx <- ask
+  ctx <- asks variables
   ctx' <- applySubst ctx
   tc' <- applySubst tc
   let genTV = free TV (value tc') Set.\\ (free TV ctx' <> free TV (effects tc'))
       genEV = free EV (value tc') Set.\\ (free EV ctx' <> free EV (effects tc'))
   return $ Forall genTV genEV (value tc')
 
-freshen :: Map.Map Ident ValueType -> Computation -> Infer (Map.Map Ident ValueType, Computation)
-freshen sigma c = do
+-- Gives each parameter a handler binds a fresh name: returns the witnesses under the fresh names, and the renaming.
+freshen :: Map.Map Ident ValueType -> Infer (Map.Map Ident ValueType, Map.Map Ident ValueType)
+freshen sigma = do
   ren <- Map.traverseWithKey (\p _ -> freshParam p) sigma
-  let rho = Map.map TParam ren
-      ps  = Map.mapKeys (ren Map.!) sigma
-  return (ps, apply (Parameter rho) c)
+  return (Map.mapKeys (ren Map.!) sigma, Map.map TParam ren)
 
--- Moves the annotations of c' onto c, which differs from it only in the parameter names freshen renamed.
-relabel :: Computation -> Computation' Typed -> Computation' Typed
-relabel c c' = case (c, c') of
-  (CReturn _ v, CReturn a v')                     -> CReturn a (relabelValue v v')
-  (COp _ op v, COp a _ v')                        -> COp a op (relabelValue v v')
-  (CDo _ x c1 c2, CDo a _ c1' c2')                -> CDo a x (relabel c1 c1') (relabel c2 c2')
-  (CIf _ v c1 c2, CIf a v' c1' c2')               -> CIf a (relabelValue v v') (relabel c1 c1') (relabel c2 c2')
-  (CCase _ v x1 c1 x2 c2, CCase a v' _ c1' _ c2') -> CCase a (relabelValue v v') x1 (relabel c1 c1') x2 (relabel c2 c2')
-  (CApp _ f v, CApp a f' v')                      -> CApp a (relabelValue f f') (relabelValue v v')
-  (CHandle _ h sig b, CHandle a h' _ b')          -> CHandle a (relabelValue h h') sig (relabel b b')
-  (CEffect _ op ar b, CEffect a _ _ b')           -> CEffect a op ar (relabel b b')
-  (CAnnot _ b t, CAnnot a b' _)                   -> CAnnot a (relabel b b') t
-  _ -> error "relabel: the trees differ in shape"
+-- Inner handlers' parameters shadow outer ones of the same name.
+extendParams :: Map.Map Ident ValueType -> Infer a -> Infer a
+extendParams rho = local (\env -> env { params = rho `Map.union` params env })
 
-relabelValue :: Value -> Value' Typed -> Value' Typed
-relabelValue v v' = case (v, v') of
-  (VGround _ g, VGround a g') -> VGround a $ case (g, g') of
-    (GPair v1 v2, GPair v1' v2') -> GPair (relabelValue v1 v1') (relabelValue v2 v2')
-    (GEither s u, GEither _ u')  -> GEither s (relabelValue u u')
-    _                            -> g'
-  (VVar _ x, VVar a _)          -> VVar a x
-  (VFun _ x c, VFun a _ c')     -> VFun a x (relabel c c')
-  (VRec _ f x c, VRec a _ _ c') -> VRec a f x (relabel c c')
-  (VHandler _ (Handler (RetClause xr cr) ocs fc), VHandler a (Handler (RetClause _ cr') ocs' fc')) ->
-    VHandler a $ Handler (RetClause xr (relabel cr cr'))
-      (zipWith (\(op, OpClause x k c) (_, OpClause _ _ c') -> (op, OpClause x k (relabel c c'))) ocs ocs')
-      (liftA2 (\(FinClause xf cf) (FinClause _ cf') -> FinClause xf (relabel cf cf')) fc fc')
-  (VAnnot _ u t, VAnnot a u' _) -> VAnnot a (relabelValue u u') t
-  _ -> error "relabel: the trees differ in shape"
+-- A type written in the program, with its parameters renamed to the fresh ones they stand for.
+written :: Substitutable a => a -> Infer a
+written t = do
+  rho <- asks params
+  return (apply (Parameter rho) t)
 
 typeOf :: Value' Typed -> ValueType
 typeOf = valueAnnotation
@@ -146,16 +124,17 @@ inferComp = \case
   CEffect _ op ar c -> do
     c' <- inferComp c
     let tc = compAnnotation c'
+    ar0 <- written ar
     t <- case Map.lookup op (effectOps (effects tc)) of
-      Just ar' -> unify ar ar' >> applySubst tc
+      Just ar' -> unify ar0 ar' >> applySubst tc
       Nothing -> return tc
     return $ CEffect t op ar c'
   CHandle _ v sigma c -> do
-    let sig = Map.fromList sigma
-        badInst = Map.keysSet sig `Set.intersection` free PV sig
+    sig <- written (Map.fromList sigma)
+    let badInst = Map.keysSet sig `Set.intersection` free PV sig
     unless (Set.null badInst) $ throwError
       $ "Parameter witnesses mention bound parameters: " ++ show (Set.toList badInst)
-    (sig', c0) <- freshen sig c
+    (sig', rho) <- freshen sig
     v' <- inferValue v
     let tv = typeOf v'
     tInVal <- fresh
@@ -166,12 +145,12 @@ inferComp = \case
     ~(THandler tIn tOut) <- applySubst tv
     -- Before unifying the body's operations into the row
     let handled = Map.keysSet (effectOps (effects tIn))
-    c' <- inferComp c0
+    c' <- extendParams rho (inferComp c)
     let tc = compAnnotation c'
     unify (nullifyEffects (effects tIn)) (effects tOut)
     tIn' <- applySubst tIn
     unify (apply (Parameter sig') tc) tIn'
-    ctx' <- applySubst =<< ask
+    ctx' <- applySubst =<< asks variables
     tOut' <- applySubst tOut
     let escaped = Map.keysSet sig' `Set.intersection` (free PV ctx' <> free PV tOut')
     unless (Set.null escaped) $ throwError
@@ -184,10 +163,10 @@ inferComp = \case
     unless (Set.null escaped) $ throwError
       $ "Escaped operations " ++ show (Set.toList escaped)
         ++ " mention parameters bound by this handler"
-    return $ CHandle tOut' v' sigma (relabel c c')
+    return $ CHandle tOut' v' sigma c'
   CAnnot _ c t -> do
     c' <- inferComp c
-    unify (compAnnotation c') t
+    unify (compAnnotation c') =<< written t
     t' <- applySubst (compAnnotation c')
     return $ CAnnot t' c' t
 
@@ -257,8 +236,9 @@ inferValue = \case
     return $ VHandler t (Handler (RetClause xr cr') (reverse ocs) fc')
   VAnnot _ v t -> do
     v' <- inferValue v
-    unify (typeOf v') t
-    t' <- applySubst t
+    t0 <- written t
+    unify (typeOf v') t0
+    t' <- applySubst t0
     return $ VAnnot t' v' t
 
 checkValue :: Value -> ValueType -> Infer (Value' Typed)

@@ -13,7 +13,12 @@ data InferState = InferState {
   effectSubst :: Map.Map Op EffectsType
 }
 
-type Infer a = ReaderT Context (StateT InferState (Except String)) a
+data Env = Env {
+  variables :: Context,
+  params    :: Map.Map Ident ValueType
+}
+
+type Infer a = ReaderT Env (StateT InferState (Except String)) a
 
 fresh :: Infer ValueType
 fresh = do
@@ -34,4 +39,4 @@ freshEffects ops = do
   return $ Open ops ("_e" ++ show n)
 
 runInfer :: Context -> Infer a -> Either String a
-runInfer ctx m = runExcept (evalStateT (runReaderT m ctx) (InferState 0 mempty mempty))
+runInfer ctx m = runExcept (evalStateT (runReaderT m (Env ctx mempty)) (InferState 0 mempty mempty))
