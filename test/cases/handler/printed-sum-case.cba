@@ -1,0 +1,3 @@
+-- A handler value prints the binders of a sum case bare.
+-- @expect-value: Pure: handler { return v -> case v of { inl x -> return x, inr y -> return 0 } }
+return handler { return v -> case v of { inl x -> return x, inr y -> return 0 } }
