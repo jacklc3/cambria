@@ -22,8 +22,6 @@ primitives = Map.fromList
   , prim "=="     ["a"]     (TPair ta ta)       TBool
   , prim "/="     ["a"]     (TPair ta ta)       TBool
   , prim "hash"   []        TName               TString
-  , prim "fst"    ["a","b"] (TPair ta tb)       ta
-  , prim "snd"    ["a","b"] (TPair ta tb)       tb
   , prim "insert" ["k","v"] (TPair (TPair tk tv) (TMap tk tv)) (TMap tk tv)
   , prim "remove" ["k","v"] (TPair tk (TMap tk tv)) (TMap tk tv)
   , prim "lookup" ["k","v"] (TPair tk (TMap tk tv)) tv
@@ -48,6 +46,17 @@ primitives = Map.fromList
     tv = TVar "v"
     prim name vs t1 t2 = (name, mkPrimScheme vs t1 t2)
 
+-- functions defined in the core rather than implemented natively
+derived :: Map.Map Ident (Scheme, Value)
+derived = Map.fromList
+  [ ("fst", (mkPrimScheme ["a","b"] (TPair ta tb) ta, project "_x" "_"))
+  , ("snd", (mkPrimScheme ["a","b"] (TPair ta tb) tb, project "_" "_x"))
+  ]
+  where
+    ta = TVar "a"
+    tb = TVar "b"
+    project x1 x2 = VFun "_p" (CCasePair (VVar "_p") x1 x2 (CReturn (VVar "_x")))
+
 mkPrimScheme :: [Ident] -> ValueType -> ValueType -> Scheme
 mkPrimScheme vs t1 t2 =
   Forall (Set.fromList vs) (Set.singleton "e") (TFun t1 (TComp t2 (Open mempty "e")))
@@ -70,4 +79,4 @@ inbuiltOps =
   ]
 
 initialCtx :: Context
-initialCtx = primitives <> Map.map (primitives Map.!) aliases
+initialCtx = primitives <> Map.map fst derived <> Map.map (primitives Map.!) aliases
