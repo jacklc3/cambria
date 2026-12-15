@@ -107,10 +107,10 @@ argument env = \case
   Right (v, path) -> foldl (\e d -> call (if d == L then "cb-pair-fst" else "cb-pair-snd") [e]) (value env v) path
 
 -- A function whose parameter is split: the letrec bindings of its worker and of the function itself,
--- which passes its argument's components to the worker, under the Scheme name self.
+-- named name, which passes its argument's components to the worker.
 data Definition = Definition
   { defBindings :: SExpr
-  , defName     :: SExpr
+  , defName     :: Ident
   , defWorker   :: SExpr
   , defParts    :: Parts
   }
@@ -127,19 +127,12 @@ define env x fn = case fn of
       let w = var (name ++ "%worker")
           env' | recursive = env { workers = Map.insert name (w, split) (workers env) }
                | otherwise = env
-          params = map var ps
-          entries = List
-            [ Atom "case-lambda"
-            , if isDirect c' then List [List params, direct env' c']
-                             else List [List params, List (w : params ++ [Atom "cb-id", Atom "cb-pure-mk"])]
-            , if isDirect c' then List [List (params ++ [k, mk]), List [k, List (w : params), mk]]
-                             else List [List (params ++ [k, mk]), comp env' c'] ]
           arg = Atom "p"
           wrapper = List
             [ Atom "case-lambda"
             , List [List [arg], List (w : projections split arg)]
             , List [List [arg, k, mk], List (w : projections split arg ++ [k, mk])] ]
-      return (Definition (List [List [w, entries], List [var name, wrapper]]) (var name) w split)
+      return (Definition (List [List [w, entries env' w (map var ps) c'], List [var name, wrapper]]) name w split)
     projections split e = case split of
       Whole     -> [e]
       Split a b -> projections a (call "cb-pair-fst" [e]) ++ projections b (call "cb-pair-snd" [e])
@@ -150,8 +143,8 @@ bound env x def rest = List [Atom "letrec", defBindings def, alias (rest env')]
   where
     env' = env { workers = Map.insert x (defWorker def, defParts def) (workers env) }
     alias body
-      | render (defName def) == render (var x) = body
-      | otherwise                           = let1 [(var x, defName def)] body
+      | defName def == x = body
+      | otherwise        = let1 [(var x, var (defName def))] body
 
 -- Equality with a literal of a type whose values cb-equal? compares by one Scheme predicate.
 equalities :: Map.Map String (SExpr -> SExpr)
@@ -190,16 +183,20 @@ caseOf env v x1 e1 x2 e2 =
         , let1 [(var x1, call "cb-inl-value" [s])] e1
         , let1 [(var x2, call "cb-inr-value" [s])] e2 ]
 
--- The entry that does not hold the body calls the one that does.
 function :: Env -> SExpr -> String -> Comp -> SExpr
-function env self x c = List [Atom "letrec", List [List [self, List [Atom "case-lambda", directEntry, cpsEntry]]], self]
+function env self x c = List [Atom "letrec", List [List [self, entries env self [var x] c]], self]
+
+-- The direct and CPS entries of a function named self; the entry that does not hold the body calls the
+-- one that does.
+entries :: Env -> SExpr -> [SExpr] -> Comp -> SExpr
+entries env self params c = List [Atom "case-lambda", directEntry, cpsEntry]
   where
     directEntry
-      | isDirect c = List [List [var x], direct env c]
-      | otherwise  = List [List [var x], List [self, var x, Atom "cb-id", Atom "cb-pure-mk"]]
+      | isDirect c = List [List params, direct env c]
+      | otherwise  = List [List params, List (self : params ++ [Atom "cb-id", Atom "cb-pure-mk"])]
     cpsEntry
-      | isDirect c = List [List [var x, k, mk], List [k, List [self, var x], mk]]
-      | otherwise  = List [List [var x, k, mk], comp env c]
+      | isDirect c = List [List (params ++ [k, mk]), List [k, List (self : params), mk]]
+      | otherwise  = List [List (params ++ [k, mk]), comp env c]
 
 value :: Env -> Value -> SExpr
 value env = \case
@@ -208,7 +205,7 @@ value env = \case
   Prim x      -> var x
   Fun x c     -> function env (Atom "self") x c
   fn@(Rec f x c)
-    | Just def <- define env Nothing fn -> List [Atom "letrec", defBindings def, defName def]
+    | Just def <- define env Nothing fn -> List [Atom "letrec", defBindings def, var (defName def)]
     | otherwise -> function env (var f) x c
   Handler h   -> call "make-cb-handler"
     [ str (text h)
