@@ -1,0 +1,12 @@
+-- The handle's result is not applied at once: an operation runs before the carrier is applied, so
+-- the carrier form is used, and the effects come in the interpreter's order.
+-- @expect-type: ((Str * Int) * (Str * Int))!{ print : Str ~> Unit }
+-- @expect-value: Impure: !print "body"
+do g <- with handler {
+  return x s -> return (x, s),
+  tick _ k s -> k () (s + 1)
+} handle (!print "body" ; !tick () ; !tick () ; return "done") in
+!print "between" ;
+do a <- g 0 in
+do b <- g 10 in
+return (a, b)

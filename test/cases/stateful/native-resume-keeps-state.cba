@@ -1,0 +1,13 @@
+-- A carrier clause that resumes without taking the state keeps it, mixed with one that sets it.
+-- @expect-type: (((Int * Int) * Int) * Str)!{}
+-- @expect-value: Pure: (((10, 93), 93), "after")
+with handler {
+  return x  -> return (fun s -> return (x, s)),
+  step n k  -> if n > 0 then k n else return (fun s -> k (0 - n) (s + n)),
+  peek _ k  -> return (fun s -> k s s),
+  finally f -> do r <- f 100 in return (r, "after")
+} handle
+do a <- !step 3 in
+do b <- !step (0 - 7) in
+do c <- !peek () in
+return (a + b, c)

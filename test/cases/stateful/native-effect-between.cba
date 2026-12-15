@@ -1,0 +1,10 @@
+-- An operation between resuming and applying the result to the state: the carrier form is kept, and
+-- the output order is the interpreter's.
+-- @expect-type: (Bool * Int)!{ print : Str ~> Unit }
+-- @expect-value: Impure: !print "a"
+with handler {
+  return x -> return (fun s -> return (x, s)),
+  tick _ k -> return (fun s -> do f <- k () in do _ <- !print "applying" in f (s + 1)),
+  finally f -> f 0
+} handle
+!print "a" ; !tick () ; !print "b" ; !tick () ; !print "c" ; return true

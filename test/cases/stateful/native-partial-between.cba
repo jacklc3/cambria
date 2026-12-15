@@ -1,0 +1,9 @@
+-- The new state is computed by a lookup, which can fail, after resuming: the carrier form is kept.
+-- @expect-type: (Str * Map Str Int)!{}
+-- @expect-value: Pure: ("done", {"a": 2})
+with handler {
+  return x -> return (fun s -> return (x, s)),
+  bump k r -> return (fun s -> do f <- r () in f (insert ((k, lookup (k, s) + 1), s))),
+  finally f -> f (insert (("a", 0), empty))
+} handle
+!bump "a" ; !bump "a" ; return "done"

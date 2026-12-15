@@ -1,0 +1,16 @@
+-- A handler passed to a function, which applies the handle's result at once: the native form is chosen
+-- at run time, and a handler without one falls back.
+-- @expect-type: ((Str * Int) * (Str * Int))!{ incr : Unit ~> Unit , print : Str ~> Unit }
+-- @expect-value: Impure: !print "incr"
+let run = fun h -> with h from 5 handle (!incr () ; !incr () ; return "ran") in
+let counter = handler {
+  return x s -> return (x, s),
+  incr _ k s -> k () (s + 1)
+} in
+let logger = handler {
+  return x -> return (fun s -> return (x, s)),
+  incr _ k -> do _ <- !print "incr" in return (fun s -> do f <- k () in do _ <- !print "applied" in f (s * 2))
+} in
+do a <- run counter in
+do b <- run logger in
+return (a, b)

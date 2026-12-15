@@ -1,0 +1,10 @@
+-- A stateful clause whose argument has the continuation's name: the argument shadows it, as in the
+-- interpreter, so the clause applies the argument and does not resume.
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (100, 22)
+with handler {
+  return x s  -> return (x, s),
+  app k k s   -> k 1 (s + 1)
+} from 10 handle
+do r <- !app (fun n -> return (fun s -> return (n * 100, s * 2))) in
+return (r + 5)

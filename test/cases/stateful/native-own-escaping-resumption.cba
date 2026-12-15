@@ -1,0 +1,18 @@
+-- A clause returns a resumption under a function instead of resuming; it is resumed after the handle,
+-- twice, with different states.
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (106, 1006)
+do r <- with handler {
+  return x s -> return (inr (x, s)),
+  get _ k s  -> k s s,
+  put s k _  -> k () s,
+  stop _ k s -> return (inl (fun t -> do r <- k s t in case r of { inl _ -> return 0, inr p -> return (snd p) }))
+} from 3 handle
+!put (!get () * 2) ;
+do x <- !stop () in
+!put (!get () + x) ;
+!get () in
+case r of {
+  inl f -> do a <- f 100 in do b <- f 1000 in return (a, b),
+  inr _ -> return (0, 0)
+}

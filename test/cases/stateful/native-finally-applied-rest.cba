@@ -1,0 +1,18 @@
+-- A finally clause that applies the carrier to the initial state and continues: it runs once, after
+-- the operations, including those resumed twice by the handler.
+-- @expect-type: (Bool * Int)!{ print : Str ~> Unit }
+-- @expect-value: Impure: !print "body"
+with handler {
+  return x  -> return (fun s -> return (x, s)),
+  get _ k   -> return (fun s -> k s s),
+  set s k   -> return (fun _ -> k () s),
+  split _ k -> return (fun s -> do a <- k true s in do b <- k false (s * 10) in return (fst a || fst b, snd a * 1000 + snd b)),
+  finally f -> do r <- f 2 in do _ <- !print "after" in return r
+} handle
+!print "body" ;
+!set (!get () + 1) ;
+do b <- !split () in
+do d <- if b then return 1 else return 2 in
+!set (!get () + d) ;
+!print "end" ;
+return b

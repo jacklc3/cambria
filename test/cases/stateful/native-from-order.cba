@@ -1,0 +1,8 @@
+-- The handler expression is evaluated before the initial state, and both before the body.
+-- @expect-type: (Str * Int)!{ print : Str ~> Unit }
+-- @expect-value: Impure: !print "handler"
+with (!print "handler" ; return (handler {
+  return x s -> return (x, s),
+  incr _ k s -> k () (s + 1)
+})) from (!print "state" ; return 7) handle
+!print "body" ; !incr () ; return "done"

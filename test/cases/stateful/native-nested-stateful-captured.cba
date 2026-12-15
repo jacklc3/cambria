@@ -1,0 +1,21 @@
+-- Two stateful handlers inside a capture resumed twice: both states are restored for each resumption.
+-- @expect-type: ((((Int * Int) * Int) * Int) * (((Int * Int) * Int) * Int))!{}
+-- @expect-value: Pure: ((((4, 202), 202), 4), (((6, 101), 101), 6))
+with handler {
+  return x   -> return (x, x),
+  choose _ k -> do (a, _) <- k true in do (b, _) <- k false in return (a, b)
+} handle
+with handler {
+  return x s -> return (x, s),
+  getA _ k s -> k s s,
+  putA s k _ -> k () s
+} from 1 handle
+with handler {
+  return x s -> return (x, s),
+  getB _ k s -> k s s,
+  putB s k _ -> k () s
+} from 100 handle
+!putA (!getA () + 1) ; !putB (!getB () + 1) ;
+do b <- !choose () in
+(if b then (!putA (!getA () * 2) ; !putB (!getB () * 2)) else !putA (!getA () * 3)) ;
+return (!getA (), !getB ())

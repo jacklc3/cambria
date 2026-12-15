@@ -1,0 +1,16 @@
+-- As own-capture-inner-inplace, with the inner handler stateful too: its state at the capture is
+-- restored in each resumption, and its in-place clause sets the state of the new copy.
+-- @expect-type: (Int * Int)!{}
+-- @expect-value: Pure: (1416435020, 2006004)
+with handler {
+  return x s   -> return (x, s),
+  choose _ k s -> do a <- k true (s + 1) in do b <- k false (s + 2) in return (fst a * 1000 + fst b, snd a * 1000 + snd b)
+} from 0 handle
+with handler {
+  return x t -> return (x * 100 + t),
+  tick _ k t -> do b <- !choose () in do d <- if b then return 1 else return 5 in k d (t + d),
+  peek _ k t -> k t t
+} from 10 handle
+do x <- !tick () in
+do y <- !tick () in
+return (x + y + !peek ())

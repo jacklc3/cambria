@@ -1,0 +1,18 @@
+-- An outer handler resumes a continuation that holds the stateful handler twice, the first resumption
+-- having updated the state: the second still starts from the state at the capture.
+-- @expect-type: ((Int * Int) * (Int * Int))!{}
+-- @expect-value: Pure: ((12, 12), (24, 24))
+with handler {
+  return x   -> return (x, x),
+  choose _ k -> do (a, _) <- k 1 in do (b, _) <- k 2 in return (a, b)
+} handle
+with handler {
+  return x s -> return (x, s),
+  get _ k s  -> k s s,
+  put s k _  -> k () s
+} from 10 handle
+!put (!get () + 1) ;
+do n <- !choose () in
+!put (!get () * n) ;
+!put (!get () + n) ;
+!get ()

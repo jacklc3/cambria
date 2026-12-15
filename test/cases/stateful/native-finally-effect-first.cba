@@ -1,0 +1,14 @@
+-- A finally clause that performs an operation before applying the carrier: the carrier form is kept,
+-- so the body's operations after the first one it handles come after that operation.
+-- @expect-type: (Int * Int)!{ print : Str ~> Unit }
+-- @expect-value: Impure: !print "before"
+with handler {
+  return x  -> return (fun s -> return (x, s)),
+  get _ k   -> return (fun s -> k s s),
+  set s k   -> return (fun _ -> k () s),
+  finally f -> do _ <- !print "finally" in f 2
+} handle
+!print "before" ;
+!set (!get () + 1) ;
+!print "after" ;
+!get ()

@@ -1,0 +1,9 @@
+-- A handler with a native form prints as its desugared text.
+-- @expect-type: ((_t43!{ get : _t44 ~> _t42  | _e46} => (_t42 -> _t43!{_e45})!{_e45}) * Int)!{}
+-- @expect-value: Pure: (handler { return x -> return (fun s -> return x), get _ k -> return (fun s -> do _0 <- k s in _0 s) }, 4)
+let h = handler {
+  return x s -> return x,
+  get _ k s  -> k s s
+} in
+do a <- with h from 4 handle !get () in
+return (h, a)
