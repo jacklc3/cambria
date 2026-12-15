@@ -1,5 +1,5 @@
 -- A split function returned as the program's result prints as a closure.
--- @expect-type: (Int * _t52 -> _t52!{_e53})!{}
+-- @expect-type: (Int * _t38 -> _t38!{_e39})!{}
 -- @expect-value: Pure: <closure>
 let rec f (a, b) = if a == 0 then return b else f (a - 1, b) in
 do _ <- f (1, 2) in
