@@ -116,6 +116,7 @@ instance Substitutable Computation where
   apply s (CDo x c1 c2)         = CDo x (apply s c1) (apply s c2)
   apply s (CIf v c1 c2)         = CIf (apply s v) (apply s c1) (apply s c2)
   apply s (CCase v x1 c1 x2 c2) = CCase (apply s v) x1 (apply s c1) x2 (apply s c2)
+  apply s (CCasePair v x1 x2 c) = CCasePair (apply s v) x1 x2 (apply s c)
   apply s (CApp v1 v2)          = CApp (apply s v1) (apply s v2)
   apply s (CEffect op ar c)     = CEffect op (apply s ar) (apply s c)
   apply s (CAnnot c t)          = CAnnot (apply s c) (apply s t)
