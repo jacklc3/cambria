@@ -1,0 +1,23 @@
+-- Local state with stateful handlers: local_state_fun.cba with the state threaded by the clauses
+-- cf. Completeness for algebraic theories of local state, FoSSaCS 2010
+with [$name -> Int] handler {
+  return x _   -> return x,
+  fresh _ k n  -> k n (n+1),
+  eq (a,b) k n -> k (a == b) n
+} from 0 handle
+
+effect !fresh : Unit ~> $name.
+with [$loc -> $name] handler {
+  return x _    -> return x,
+  get a k s     -> k (s a) s,
+  set (a,x) k s -> k () (fun b -> if !eq (a, b) then return x else s b),
+  ref x k s     -> do a <- !fresh () in
+                   k a (fun b -> if !eq (a, b) then return x else s b)
+} from (fun _ -> return 0) handle
+
+effect !ref : Int ~> $loc.
+effect !get : $loc ~> Int.
+effect !set : $loc * Int ~> Unit.
+do a <- !ref 2 in
+do b <- !ref 3 in
+!set (a, !get b) ; !get a
