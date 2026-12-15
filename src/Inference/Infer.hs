@@ -107,7 +107,9 @@ inferComp = \case
     checkValue v (TPair t1 t2)
     t1' <- applySubst t1
     t2' <- applySubst t2
-    extendVariable x1 (Forall mempty mempty t1') $ extendVariable x2 (Forall mempty mempty t2') $ inferComp c
+    extendVariable x1 (Forall mempty mempty t1')
+      $ extendVariable x2 (Forall mempty mempty t2')
+      $ inferComp c
   CEffect op ar c -> do
     tc <- inferComp c
     case Map.lookup op (effectOps (effects tc)) of
