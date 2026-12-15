@@ -5,7 +5,7 @@ import System.Exit (ExitCode(..), exitWith)
 import System.IO (hPutStrLn, stderr)
 import System.Process (rawSystem)
 
-import Compiler.Chez (findChez, schemeArgs, standalone, withProgram)
+import Compiler.Chez (findChez, linked, schemeArgs, standalone, withProgram)
 import Compiler.Compile (CompileError(..), compile)
 
 data Options = Options
@@ -38,14 +38,14 @@ main = do
       case compile content of
         Left (Rejected err) -> putStrLn err >> exitWith (ExitFailure 2)  -- cambria-diff relies on exit codes 2 and 4
         Right prog          -> do
-          program <- standalone prog
           case emitTo o of
-            Just out -> writeFile out program
+            Just out -> standalone prog >>= writeFile out
             Nothing  -> do
               chez <- findChez
               case chez of
                 Nothing -> failWith 4 "Chez Scheme not found: install it or set CHEZ"
                 Just exe -> do
                   let tape = maybe [] (\f -> ["--random-tape", f]) (randomTape o)
+                  program <- linked exe prog
                   code <- withProgram program $ \file -> rawSystem exe (schemeArgs file tape)
                   exitWith code

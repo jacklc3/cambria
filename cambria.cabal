@@ -141,6 +141,7 @@ test-suite cambria-diff
 
   other-modules:
     Compiler.Chez
+    Compiler.Scheme
     Paths_cambria
 
   autogen-modules:
