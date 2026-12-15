@@ -2,6 +2,7 @@
 
 module Compiler.IR
   ( Value(..), Comp(..), Shape(..), Handler(..), OpClause(..), Resumption(..)
+  , Native(..), StateClause(..), Start(..)
   , fromCore, operations
   ) where
 
@@ -48,12 +49,38 @@ data OpClause = OpClause
   }
 
 -- text is the syntactic handler's Show output, which is how the interpreter prints a handler value.
+-- native is the handler with its state in a slot, for a handler written with the function carrier.
 data Handler = MkHandler
   { text      :: String
   , retClause :: (Ident, Comp)
   , opClauses :: [OpClause]
   , finClause :: Maybe (Ident, Comp)
+  , native    :: Maybe Native
   }
+
+data Native = Native
+  { stateRet     :: (Ident, Ident, Comp)
+  , stateClauses :: [StateClause]
+  , start        :: Start
+  }
+
+-- The body resumes by calling cont on a pair of the value and the new state; a tail-resumptive
+-- body instead returns that pair.
+data StateClause = StateClause
+  { stateOp         :: Op
+  , stateArg        :: Ident
+  , stateVar        :: Ident
+  , stateCont       :: Ident
+  , stateResumption :: Resumption
+  , stateBody       :: Comp
+  }
+
+-- Where the native form applies. Applied: at every handle, from the state its finally clause applies
+-- the carrier to, then the rest of that clause. Supplied: where the handle's result is applied at once
+-- to a value v, from v, or from a state computed from v (bound to the identifier) with a rest after it.
+data Start
+  = Applied Value (Maybe (Ident, Comp))
+  | Supplied (Maybe (Ident, Value, Maybe (Ident, Comp)))
 
 type Typed = Computation' Core.Typed
 
@@ -164,6 +191,7 @@ handler sc t h@(Core.Handler (RetClause xr cr) ocs fc) = MkHandler
   , retClause = (xr, comp (bind xr hIn sc) cr)
   , opClauses = [ clause o x r c | (o, Core.OpClause x r c) <- ocs ]
   , finClause = (\(FinClause xf cf) -> (xf, comp (bind xf hOut sc) cf)) <$> fc
+  , native    = Nothing
   }
   where
     (hIn, ops) = case t of
@@ -284,3 +312,9 @@ operations (Comp _ s) = case s of
                      <> operations (snd (retClause h))
                      <> foldMap (operations . body) (opClauses h)
                      <> foldMap (operations . snd) (finClause h)
+                     <> foldMap nativeOps (native h)
+    nativeOps n = (let (_, _, c) = stateRet n in operations c)
+                  <> foldMap (operations . stateBody) (stateClauses n)
+                  <> case start n of
+                       Applied v after -> valueOps v <> foldMap (operations . snd) after
+                       Supplied from   -> foldMap (\(_, v, after) -> valueOps v <> foldMap (operations . snd) after) from

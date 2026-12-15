@@ -9,8 +9,13 @@
 (define-record-type cb-map (fields root count ghosts))
 (define-record-type cb-weak (fields root count))
 (define-record-type cb-name (fields id))
-;; text is the handler's Show output, which the interpreter prints; ops holds #(index kind clause) per operation.
-(define-record-type cb-handler (fields text ret ops fin))
+;; text is the handler's Show output, which the interpreter prints; ops holds #(index kind clause) per
+;; operation. native is #f, or the handler with its state in a slot of its frame (Native in Compiler.IR).
+(define-record-type cb-handler (fields text ret ops fin native))
+;; ret and each clause take the state after their argument. mode is applied (start is a thunk for the
+;; initial state) or supplied (start maps the value the handle is applied to to the initial state, or
+;; is #f for the value itself); after, if any, runs once on the result.
+(define-record-type cb-native (fields ret ops mode start after))
 
 (define-record-type cb-pure (fields value))
 (define-record-type cb-impure (fields op value))
@@ -543,6 +548,15 @@
 ;; The elements of the list start up to the cell stop, standing as one element; bottom is the
 ;; evidence directly below them.
 (define-record-type cb-slice (parent cb-elem) (fields start stop bottom))
+;; A frame of a native handler, with the state of this copy of the frame. The copy's evidence reads and
+;; writes its own state, so a resumption reinstates a new copy rather than sharing a box, and the
+;; frames inside it get evidence for the new copy. A slice in the continuation never holds one.
+(define-record-type cb-sframe (parent cb-frame) (fields (mutable state)))
+;; The operation suspended by an in-place clause of the native frame frame. The clause returns the
+;; value and the new state of frame as a pair.
+(define-record-type cb-sunder (parent cb-under) (fields frame))
+;; A native frame in a captured continuation, with its state at the capture.
+(define-record-type cb-saved (fields frame state))
 
 (define (cb-id v mk) v)
 
@@ -567,10 +581,49 @@
      (cb-handler-ops h))
     (make-cb-frame ev marker h k below)))
 
+;; A general clause of a native handler yields to its frame itself rather than to the marker, which its
+;; other copies share.
+(define (cb-state-entry kind clause frame below i)
+  (case kind
+    [(general) (lambda (v k mk) (cb-yield frame i clause v k mk))]
+    [(pure) (lambda (v k mk)
+              (let-values ([(x s) (clause v (cb-sframe-state frame))])
+                (cb-sframe-state-set! frame s)
+                (k x mk)))]
+    [else (lambda (v k mk)
+            (clause v (cb-sframe-state frame) cb-return
+                    (cons (make-cb-sunder below k (cb-frame-marker frame) frame) mk)))]))
+
+(define (cb-make-sframe h marker k mk state)
+  (let* ([below (cb-elem-ev (car mk))]
+         [ev (vector-copy below)]
+         [frame (make-cb-sframe ev marker h k below state)])
+    (for-each
+     (lambda (c)
+       (let ([i (vector-ref c 0)])
+         (vector-set! ev i (cb-state-entry (vector-ref c 1) (vector-ref c 2) frame below i))))
+     (cb-native-ops (cb-handler-native h)))
+    frame))
+
+(define (cb-install-native h state k mk)
+  (cons (cb-make-sframe h (cons #f #f) k mk state) mk))
+
 ;; finally runs outside its handler, so a continuation captured by the handler's clauses never includes it.
 (define (cb-install h k mk)
-  (let ([fin (cb-handler-fin h)])
-    (cons (cb-make-frame h (cons #f #f) (if fin (lambda (x mk) (fin x k mk)) k) mk) mk)))
+  (let ([n (cb-handler-native h)])
+    (if (and n (eq? (cb-native-mode n) 'applied))
+        (let ([after (cb-native-after n)])
+          (cb-install-native h ((cb-native-start n)) (if after (lambda (r mk) (after r k mk)) k) mk))
+        (let ([fin (cb-handler-fin h)])
+          (cons (cb-make-frame h (cons #f #f) (if fin (lambda (x mk) (fin x k mk)) k) mk) mk)))))
+
+;; A handle whose result is applied at once to v.
+(define (cb-install-from h v k mk)
+  (let ([n (cb-handler-native h)])
+    (if (and n (eq? (cb-native-mode n) 'supplied))
+        (let ([start (cb-native-start n)] [after (cb-native-after n)])
+          (cb-install-native h (if start (start v) v) (if after (lambda (r mk) (after v r k mk)) k) mk))
+        (cb-install h (lambda (g mk) (g v k mk)) mk))))
 
 (define (cb-unslice mk)
   (let* ([s (car mk)]
@@ -586,7 +639,12 @@
 (define (cb-return v mk)
   (let ([e (car mk)])
     (cond
+      [(cb-sframe? e)
+       ((cb-native-ret (cb-handler-native (cb-frame-handler e))) v (cb-sframe-state e) (cb-frame-k e) (cdr mk))]
       [(cb-frame? e) ((cb-handler-ret (cb-frame-handler e)) v (cb-frame-k e) (cdr mk))]
+      [(cb-sunder? e)
+       (cb-sframe-state-set! (cb-sunder-frame e) (cb-pair-snd v))
+       ((cb-under-k e) (cb-pair-fst v) (cdr mk))]
       [(cb-under? e) ((cb-under-k e) v (cdr mk))]
       [else (cb-return v (cb-unslice mk))])))
 
@@ -600,18 +658,49 @@
             [start (fold-left (lambda (cells e) (cons e cells)) stop inner)])
        (make-cb-slice (cb-elem-ev (car start)) start stop (cb-elem-ev frame)))]))
 
-;; Captures the continuation up to the frame marked marker. Op i's evidence passes unchanged through a
-;; slice that holds no handler for it, so the walk steps over such a slice whole.
-(define (cb-yield marker i clause v k mk)
+;; Captures the continuation up to the frame target, or the frame marked target. Op i's evidence passes
+;; unchanged through a slice that holds no handler for it, so the walk steps over such a slice whole.
+;; The states of native frames are saved at the capture, and each resumption starts from them.
+(define (cb-yield target i clause v k mk)
   (let walk ([mk mk] [inner '()])
     (let ([e (car mk)])
       (cond
-        [(and (cb-frame? e) (eq? (cb-frame-marker e) marker))
-         (clause v (cb-resumption k (cb-pack inner e) e) (cb-frame-k e) (cdr mk))]
+        [(and (cb-frame? e) (or (eq? e target) (eq? (cb-frame-marker e) target)))
+         (cond
+           [(cb-sframe? e)
+            (clause v (cb-sframe-state e) (cb-state-resumption k (cb-snapshot inner) e) (cb-frame-k e) (cdr mk))]
+           [(exists (lambda (x) (or (cb-sframe? x) (cb-sunder? x))) inner)
+            (clause v (cb-saved-resumption k (cb-snapshot inner) e) (cb-frame-k e) (cdr mk))]
+           [else (clause v (cb-resumption k (cb-pack inner e) e) (cb-frame-k e) (cdr mk))])]
         [(and (cb-slice? e)
               (not (eq? (vector-ref (cb-elem-ev e) i) (vector-ref (cb-slice-bottom e) i))))
          (walk (cb-unslice mk) inner)]
         [else (walk (cdr mk) (cons e inner))]))))
+
+;; inner lists the elements walked, outermost first; the result lists them flattened, outermost first.
+(define (cb-snapshot inner)
+  (map (lambda (e) (if (cb-sframe? e) (make-cb-saved e (cb-sframe-state e)) e))
+       (reverse (fold-left (lambda (acc e) (cb-frames e acc)) '() inner))))
+
+;; A native handler's resumption takes the value and the new state as a pair.
+(define (cb-state-resumption k saved frame)
+  (letrec ([self (case-lambda
+                   [(p k2 mk2)
+                    (k (cb-pair-fst p)
+                       (cb-rebuild saved
+                                   (cons (cb-make-sframe (cb-frame-handler frame) (cb-frame-marker frame)
+                                                         k2 mk2 (cb-pair-snd p))
+                                         mk2)))]
+                   [(p) (self p cb-id cb-pure-mk)])])
+    self))
+
+(define (cb-saved-resumption k saved frame)
+  (letrec ([self (case-lambda
+                   [(v k2 mk2) (k v (cb-rebuild saved (cons (cb-make-frame (cb-frame-handler frame)
+                                                                           (cb-frame-marker frame) k2 mk2)
+                                                            mk2)))]
+                   [(v) (self v cb-id cb-pure-mk)])])
+    self))
 
 (define (cb-resumption k inner frame)
   (letrec ([self (case-lambda
@@ -646,18 +735,29 @@
         e
         (cb-find-frame marker (cdr mk)))))
 
-;; elements are outermost first.
+;; elements are outermost first. copies pairs each saved native frame with its new copy.
 (define (cb-rebuild elements mk)
-  (if (null? elements)
-      mk
-      (let ([e (car elements)])
-        (cb-rebuild
-         (cdr elements)
-         (cons (if (cb-frame? e)
-                   (cb-make-frame (cb-frame-handler e) (cb-frame-marker e) (cb-frame-k e) mk)
-                   (make-cb-under (cb-frame-below (cb-find-frame (cb-under-owner e) mk))
-                                  (cb-under-k e) (cb-under-owner e)))
-               mk)))))
+  (let loop ([elements elements] [mk mk] [copies '()])
+    (if (null? elements)
+        mk
+        (let ([e (car elements)] [rest (cdr elements)])
+          (cond
+            [(cb-saved? e)
+             (let* ([f (cb-saved-frame e)]
+                    [g (cb-make-sframe (cb-frame-handler f) (cb-frame-marker f) (cb-frame-k f) mk (cb-saved-state e))])
+               (loop rest (cons g mk) (cons (cons f g) copies)))]
+            [(cb-frame? e)
+             (loop rest (cons (cb-make-frame (cb-frame-handler e) (cb-frame-marker e) (cb-frame-k e) mk) mk) copies)]
+            [(cb-sunder? e)
+             (let* ([c (assq (cb-sunder-frame e) copies)]
+                    [g (if c (cdr c) (cb-find-frame (cb-under-owner e) mk))])
+               (loop rest (cons (make-cb-sunder (cb-frame-below g) (cb-under-k e) (cb-under-owner e) g) mk) copies))]
+            [else
+             (loop rest
+                   (cons (make-cb-under (cb-frame-below (cb-find-frame (cb-under-owner e) mk))
+                                        (cb-under-k e) (cb-under-owner e))
+                         mk)
+                   copies)])))))
 
 (define cb-abort #f)
 

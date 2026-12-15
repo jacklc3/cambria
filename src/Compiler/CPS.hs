@@ -8,10 +8,11 @@ module Compiler.CPS (program) where
 import qualified Data.Map as Map
 import qualified Data.Set as Set
 
-import Syntax.Core (Ground(..), Op, Side(..))
+import Syntax.Core (Ground(..), Ident, Op, Side(..))
 import Primitives (aliases, inbuiltOps, primitives)
 import Compiler.IR
 import Compiler.Scheme
+import Compiler.State (freeValue)
 
 -- The index of each operation in the evidence vectors.
 type Indices = Map.Map Op Int
@@ -26,6 +27,8 @@ comp ix c@(Comp d s)
   | otherwise = case s of
       Return v      -> List [k, value ix v, mk]
       Perform o v   -> List [evidence ix o, value ix v, k, mk]
+      Do x c1 c2 | Just (h, v, c') <- appliedHandle x c1 c2 ->
+        let1 [(mk, call "cb-install-from" [value ix h, value ix v, k, mk]), (k, Atom "cb-return")] (comp ix c')
       Do x c1 c2
         | isDirect c1 -> let1 [(var x, direct ix c1)] (comp ix c2)
         | otherwise   -> let1 [(k, lambda [var x, mk] (comp ix c2))] (comp ix c1)
@@ -34,6 +37,18 @@ comp ix c@(Comp d s)
       App f v       -> List [value ix f, value ix v, k, mk]
       -- The handled computation starts a new segment; cb-return runs the return clause when it ends.
       Handle h c'   -> let1 [(mk, call "cb-install" [value ix h, k, mk]), (k, Atom "cb-return")] (comp ix c')
+
+-- do x <- with h handle c in x v, where a native handler can start with the state v applied.
+appliedHandle :: Ident -> Comp -> Comp -> Maybe (Value, Value, Comp)
+appliedHandle x (Comp _ (Handle h c)) (Comp _ (App (Var g) v))
+  | g == x, not (x `Set.member` freeValue v), maySupply h = Just (h, v, c)
+  where
+    maySupply = \case
+      Handler hd -> case start <$> native hd of
+        Just (Supplied _) -> True
+        _                 -> False
+      _ -> True
+appliedHandle _ _ _ = Nothing
 
 evidence :: Indices -> Op -> SExpr
 evidence ix o = call "vector-ref" [call "cb-elem-ev" [call "car" [mk]], Atom (show (ix Map.! o))]
@@ -44,6 +59,9 @@ direct ix c@(Comp d s)
   | not d = let1 [(k, Atom "cb-id"), (mk, Atom "cb-pure-mk")] (comp ix c)
   | otherwise = case s of
       Return v      -> value ix v
+      Do x c1 c2 | Just (h, v, c') <- appliedHandle x c1 c2 ->
+        let1 [(mk, call "cb-install-from" [value ix h, value ix v, Atom "cb-id", Atom "cb-pure-mk"]), (k, Atom "cb-return")]
+             (comp ix c')
       Do x c1 c2    -> let1 [(var x, direct ix c1)] (direct ix c2)
       If v c1 c2    -> List [Atom "if", value ix v, direct ix c1, direct ix c2]
       Case v x1 c1 x2 c2 -> caseOf ix v x1 (direct ix c1) x2 (direct ix c2)
@@ -125,7 +143,48 @@ value ix = \case
     [ str (text h)
     , let (x, c) = retClause h in lambda [var x, k, mk] (comp ix c)
     , call "list" (map (clause ix) (opClauses h))
-    , maybe (Atom "#f") (\(x, c) -> lambda [var x, k, mk] (comp ix c)) (finClause h) ]
+    , maybe (Atom "#f") (\(x, c) -> lambda [var x, k, mk] (comp ix c)) (finClause h)
+    , maybe (Atom "#f") (nativeForm ix) (native h) ]
+
+nativeForm :: Indices -> Native -> SExpr
+nativeForm ix n = call "make-cb-native"
+  [ let (x, s, c) = stateRet n in lambda [var x, var s, k, mk] (comp ix c)
+  , call "list" (map (stateClause ix) (stateClauses n))
+  , sym mode, from, after ]
+  where
+    none = Atom "#f"
+    (mode, from, after) = case start n of
+      Applied e rest -> ("applied", lambda [] (value ix e), maybe none (\(r, c) -> lambda [var r, k, mk] (comp ix c)) rest)
+      Supplied Nothing -> ("supplied", none, none)
+      Supplied (Just (s0, w, rest)) ->
+        ( "supplied", lambda [var s0] (value ix w)
+        , maybe none (\(r, c) -> lambda [var s0, var r, k, mk] (comp ix c)) rest )
+
+-- A native clause takes the state after its argument. A tail-resumptive one returns the value it
+-- resumes with and the new state: as two values when its body is direct.
+stateClause :: Indices -> StateClause -> SExpr
+stateClause ix sc = call "vector" [Atom (show (ix Map.! stateOp sc)), sym tag, proc]
+  where
+    x = var (stateArg sc)
+    s = var (stateVar sc)
+    c = stateBody sc
+    (tag, proc) = case stateResumption sc of
+      TailResumptive
+        | isDirect c -> ("pure", lambda [x, s] (stateTails ix c))
+        | otherwise  -> ("inplace", lambda [x, s, k, mk] (comp ix c))
+      _ -> ("general", lambda [x, s, contVar, k, mk] (comp ix c))
+    contVar
+      | stateArg sc == stateCont sc = Atom "shadowed-k"
+      | otherwise                   = var (stateCont sc)
+
+-- Each path of a direct tail-resumptive body ends in a return of a pair of the value and the state.
+stateTails :: Indices -> Comp -> SExpr
+stateTails ix c@(Comp _ s) = case s of
+  Return (Lit (GPair v w)) -> call "values" [value ix v, value ix w]
+  Do x c1 c2         -> let1 [(var x, direct ix c1)] (stateTails ix c2)
+  If v c1 c2         -> List [Atom "if", value ix v, stateTails ix c1, stateTails ix c2]
+  Case v x1 c1 x2 c2 -> caseOf ix v x1 (stateTails ix c1) x2 (stateTails ix c2)
+  _ -> let p = Atom "p" in let1 [(p, direct ix c)] (call "values" [call "cb-pair-fst" [p], call "cb-pair-snd" [p]])
 
 -- Tail-resumptive clauses run at the operation: as an expression when their body is direct.
 clause :: Indices -> OpClause -> SExpr

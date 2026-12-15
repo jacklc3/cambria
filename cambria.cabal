@@ -73,6 +73,7 @@ common compiler
     Compiler.IR
     Compiler.Scheme
     Compiler.Optimize
+    Compiler.State
     Compiler.CPS
     Compiler.Compile
     Compiler.Chez
