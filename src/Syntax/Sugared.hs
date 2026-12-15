@@ -51,14 +51,15 @@ data SugaredComp
   | SCIf SugaredExpr SugaredComp SugaredComp
   | SCMatch SugaredExpr [(Pattern, SugaredComp)]
   | SCApp SugaredExpr SugaredExpr
-  | SCWith SugaredExpr [(String, ValueType)] SugaredComp
+  | SCWith SugaredExpr [(String, ValueType)] (Maybe SugaredExpr) SugaredComp
   | SCEffect Op Arity SugaredComp
   | SCAnnot SugaredComp CompType
   | SCLetRec [(Ident, [Pattern], SugaredComp)] SugaredComp
   | SCFixity Fixity Ident SugaredComp
   | SCOpChain SugaredExpr [(Ident, SugaredExpr)]
 
+-- the Maybe Pattern is the trailing state argument of a stateful handler's clause
 data HandlerClause
-  = RC Pattern SugaredComp
-  | OC Op Pattern Ident SugaredComp
+  = RC Pattern (Maybe Pattern) SugaredComp
+  | OC Op Pattern Ident (Maybe Pattern) SugaredComp
   | FC Pattern SugaredComp

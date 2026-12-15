@@ -8,6 +8,7 @@ import Syntax.Core
 import Syntax.Sugared
 
 import qualified Data.Map as Map
+import Data.List (intercalate)
 import Control.Monad (foldM, unless, when)
 import Control.Monad.Except (Except, runExcept, throwError)
 import Control.Monad.Reader (ReaderT, ask, local, runReaderT)
@@ -96,11 +97,19 @@ desugarComp = \case
     (k1, v1) <- desugarExpr e1
     (k2, v2) <- desugarExpr e2
     return $ (k1 . k2) (CApp () v1 v2)
-  SCWith e sig s -> do
+  SCWith e sig Nothing s -> do
     (k, v) <- desugarExpr e
     sig' <- traverse (\(p, t) -> (,) p <$> desugarValueType t) sig
     c <- desugarComp s
     return $ k (CHandle () v sig' c)
+  -- the initial state is evaluated before the handled computation, then applied to its result
+  SCWith e sig (Just e0) s -> do
+    (k, v) <- desugarExpr e
+    (k0, v0) <- desugarExpr e0
+    sig' <- traverse (\(p, t) -> (,) p <$> desugarValueType t) sig
+    c <- desugarComp s
+    g <- fresh
+    return $ k (k0 (CDo () g (CHandle () v sig' c) (CApp () (VVar () g) v0)))
   SCEffect op ar s -> do
     c <- desugarComp s
     return (CEffect () op ar c)
@@ -230,21 +239,25 @@ desugarLetRec defs c = do
       wrap (x,_,_) = SCDo (PVar x) (SCReturn (SEFun [PVar v] (fetch (SCApp (SEVar x) (SEVar v)))))
   desugarComp (SCDo (PVar g) (SCReturn knot) (foldr wrap c defs))
 
+-- A stateful handler's clauses each return a function of the state (the function carrier).
 desugarHandler :: [HandlerClause] -> Desugar Handler
 desugarHandler cs = do
-  (mrc, ocs, fc) <- foldM f (Nothing, [], Nothing) cs
+  stateful <- statefulClauses cs
+  cs' <- if stateful then traverse carrier cs else return cs
+  (mrc, ocs, fc) <- foldM f (Nothing, [], Nothing) cs'
   rc' <- case mrc of
     Just rc -> return rc
     Nothing -> do
       tmp <- fresh
-      return $ RetClause tmp (CReturn () (VVar () tmp))
+      let ret = CReturn () (VVar () tmp)
+      return $ RetClause tmp (if stateful then CReturn () (VFun () "_" ret) else ret)
   return $ Handler rc' ocs fc
     where
-      f (_, ocs, fc) (RC p s) = do
+      f (_, ocs, fc) (RC p _ s) = do
         c <- desugarComp s
         (x, c') <- desugarPattern p c
         return (Just (RetClause x c'), ocs, fc)
-      f (rc, ocs, fc) (OC op p k s) = do
+      f (rc, ocs, fc) (OC op p k _ s) = do
         c <- desugarComp s
         (x, c') <- desugarPattern p c
         return (rc, (op, OpClause x k c') : ocs, fc)
@@ -252,6 +265,36 @@ desugarHandler cs = do
         c <- desugarComp s
         (x, c') <- desugarPattern p c
         return (rc, ocs, Just (FinClause x c'))
+
+statefulClauses :: [HandlerClause] -> Desugar Bool
+statefulClauses cs = case (withState, withoutState) of
+  (_ : _, _ : _) -> throwError $
+    "Handler mixes stateful and ordinary clauses (with a state argument: "
+    ++ commas withState ++ "; without: " ++ commas withoutState
+    ++ "). Every return and operation clause of a stateful handler takes a trailing state argument."
+  _ -> return (not (null withState))
+  where
+    arities = [ (name, st) | c <- reverse cs, Just (name, st) <- [clauseState c] ]
+    withState    = [ name | (name, Just _)  <- arities ]
+    withoutState = [ name | (name, Nothing) <- arities ]
+    clauseState (RC _ st _)      = Just ("return", st)
+    clauseState (OC op _ _ st _) = Just (op, st)
+    clauseState (FC _ _)         = Nothing
+    commas = intercalate ", "
+
+stateFun :: Pattern -> SugaredComp -> SugaredComp
+stateFun st body = SCReturn (SEFun [st] body)
+
+-- finally runs once on the handle's result, after the initial state is applied to the carrier
+carrier :: HandlerClause -> Desugar HandlerClause
+carrier = \case
+  RC p (Just st) s      -> return $ RC p Nothing (stateFun st s)
+  OC op p k (Just st) s -> return $ OC op p k Nothing (stateFun st s)
+  FC p s -> do
+    f  <- fresh
+    s0 <- fresh
+    return $ FC (PVar f) (stateFun (PVar s0) (SCDo p (SCApp (SEVar f) (SEVar s0)) s))
+  c -> return c
 
 desugarPattern :: Pattern -> Computation -> Desugar (Ident, Computation)
 desugarPattern PWild c = return ("_", c)

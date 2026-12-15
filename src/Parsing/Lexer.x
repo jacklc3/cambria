@@ -31,6 +31,7 @@ tokens :-
   else                       { \p s -> Token p s TokElse }
   with                       { \p s -> Token p s TokWith }
   handle                     { \p s -> Token p s TokHandle }
+  from                       { \p s -> Token p s TokFrom }
   inl                        { \p s -> Token p s TokInl }
   inr                        { \p s -> Token p s TokInr }
   case                       { \p s -> Token p s TokCase }

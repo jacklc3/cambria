@@ -38,6 +38,7 @@ import Control.Monad.Except
   else                       { Token _ _ TokElse }
   with                       { Token _ _ TokWith }
   handle                     { Token _ _ TokHandle }
+  from                       { Token _ _ TokFrom }
   inl                        { Token _ _ TokInl }
   inr                        { Token _ _ TokInr }
   case                       { Token _ _ TokCase }
@@ -177,8 +178,10 @@ handlerClauses :: { [HandlerClause] }
   | {- empty -}                           { [] }
 
 handlerClause :: { HandlerClause }
-  : return binder '->' comp               { RC $2 $4 }
-  | var binder wildVar '->' comp          { OC $1 $2 $3 $5 }
+  : return binder '->' comp               { RC $2 Nothing $4 }
+  | return binder binder '->' comp        { RC $2 (Just $3) $5 }
+  | var binder wildVar '->' comp          { OC $1 $2 $3 Nothing $5 }
+  | var binder wildVar binder '->' comp   { OC $1 $2 $3 (Just $4) $6 }
   | finally binder '->' comp              { FC $2 $4 }
 
 paramSubs :: { [(String, ValueType)] }
@@ -196,7 +199,8 @@ compTerm :: { SugaredComp }
   | let rec recBindings in comp           { mkLetRec (reverse $3) $5 }
   | if expr then comp else comp           { SCIf $2 $4 $6 }
   | case expr of '{' matchCases '}'       { SCMatch $2 (reverse $5) }
-  | with paramSubs expr handle comp       { SCWith $3 $2 $5 }
+  | with paramSubs expr handle comp       { SCWith $3 $2 Nothing $5 }
+  | with paramSubs expr from expr handle comp { SCWith $3 $2 (Just $5) $7 }
   | effect op ':' type '~>' type '.' comp { SCEffect $2 (Arity $4 $6) $8 }
   | compInfix                             { $1 }
 

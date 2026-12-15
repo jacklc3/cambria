@@ -27,6 +27,7 @@ data TokenKind
   | TokElse
   | TokWith
   | TokHandle
+  | TokFrom
   | TokInl
   | TokInr
   | TokCase
