@@ -1,6 +1,6 @@
 -- fst and snd keep their types and results.
 -- @expect-type: ((Int * Str) * ((_t14 * _t15 -> _t14!{_e16}) * (_t17 * _t18 -> _t18!{_e19})))!{}
--- @expect-value: Pure: ((1, "a"), (<primitive>, <primitive>))
+-- @expect-value: Pure: ((1, "a"), (<closure>, <closure>))
 do a <- fst (1, "a") in
 do b <- snd (1, "a") in
 return ((a, b), (fst, snd))

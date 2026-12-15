@@ -5,6 +5,8 @@ import Data.Unique (hashUnique)
 
 import Syntax.Core hiding (Value(..))
 import Interpreter.Value
+import Interpreter.Semantics (evalValue)
+import qualified Syntax.Core as C
 import Primitives (aliases)
 
 implementations :: Map.Map Ident Value
@@ -26,8 +28,8 @@ implementations = Map.fromList
   , prim "=="     $ \(VGround (GPair x y)) -> bool (x == y)
   , prim "/="     $ \(VGround (GPair x y)) -> bool (x /= y)
   , prim "hash"   $ \(VName a) -> VGround $ GString $ show $ hashUnique a
-  , prim "fst"    $ \(VGround (GPair x _)) -> x
-  , prim "snd"    $ \(VGround (GPair _ x)) -> x
+  , ("fst",     derive "_x" "_")
+  , ("snd",     derive "_" "_x")
   , prim "insert"
       $ \(VGround (GPair (VGround (GPair k v)) (VMap m))) -> VMap ((k, v) : filter (\(k', _) -> k' /= k) m)
   , prim "remove"
@@ -69,6 +71,8 @@ implementations = Map.fromList
     ints  f (VGround (GPair (VGround (GInt x)) (VGround (GInt y))))   = f x y
     bools f (VGround (GPair (VGround (GBool x)) (VGround (GBool y)))) = f x y
     prim name f = (name, VPrim f)
+    derive x1 x2 = evalValue (Env mempty)
+      (C.VFun "_p" (C.CCasePair (C.VVar "_p") x1 x2 (C.CReturn (C.VVar "_x"))))
 
 initialEnv :: Env
 initialEnv = Env (implementations <> Map.map (implementations Map.!) aliases)
