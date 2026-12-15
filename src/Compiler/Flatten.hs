@@ -1,8 +1,9 @@
 {-# LANGUAGE LambdaCase #-}
 
 -- Worker/wrapper for functions whose parameter is a tuple: when the body uses the parameter only
--- through projections, the worker takes the components as separate parameters. Projections are total
--- and pure on a value of pair type, so the worker computes them once, at the call, wherever the body did.
+-- through product cases and projections, the worker takes the components as separate parameters. Both
+-- are total and pure on a value of pair type, so the worker computes them once, at the call, wherever
+-- the body did.
 module Compiler.Flatten (Parts(..), flatten, components) where
 
 import qualified Data.Map as Map
@@ -73,11 +74,14 @@ side :: Side -> Use -> Use
 side L u = Projected u Unused
 side R u = Projected Unused u
 
--- Used: x occurs other than as the argument of a projection, or inside a handler.
+-- Used: x occurs other than as the scrutinee of a product case or the argument of a projection, or
+-- inside a handler.
 useOf :: Ident -> Comp -> Use
 useOf x = comp
   where
     comp (Comp _ s) = case s of
+      CasePair (Var z) y1 y2 c | z == x, y1 /= y2, x `notElem` [y1, y2] ->
+        Projected (useOf y1 c) (useOf y2 c) <> comp c
       Do y (Comp _ (App (Prim p) (Var z))) c2 | z == x, Just d <- projection p, y /= x ->
         side d (useOf y c2) <> comp c2
       App (Prim p) (Var z) | z == x, Just d <- projection p -> side d Used
@@ -86,6 +90,7 @@ useOf x = comp
       Do y c1 c2         -> comp c1 <> scoped y c2
       If v c1 c2         -> value v <> comp c1 <> comp c2
       Case v y1 c1 y2 c2 -> value v <> scoped y1 c1 <> scoped y2 c2
+      CasePair v y1 y2 c -> value v <> (if x `elem` [y1, y2] then Unused else comp c)
       App f v            -> value f <> value v
       Handle h c         -> value h <> comp c
     scoped y c = if y == x then Unused else comp c
@@ -97,19 +102,22 @@ useOf x = comp
       v@(Handler _)  -> if x `elem` freeValue v then Used else Unused
       _              -> Unused
 
--- Replaces the projections of the split variables by their components. useOf has checked that they
--- occur nowhere else, and binders are unique, so nothing here rebinds them.
+-- Replaces the product cases and projections of the split variables by their components. useOf has
+-- checked that they occur nowhere else, and binders are unique, so nothing here rebinds them.
 rewrite :: Map.Map Ident Tree -> Comp -> Comp
 rewrite env (Comp d s) = case s of
   Do y (Comp _ (App (Prim p) (Var z))) c2 | Just t <- part p z -> case t of
     Leaf l -> Comp d (Do y (Comp True (Return (Var l))) (rewrite env c2))
     _      -> rewrite (Map.insert y t env) c2
   App (Prim p) (Var z) | Just (Leaf l) <- part p z -> Comp True (Return (Var l))
+  CasePair (Var z) y1 y2 c | Just (Node a b) <- Map.lookup z env ->
+    component y1 a (component y2 b (`rewrite` c)) env
   Return v           -> Comp d (Return (value v))
   Perform o v        -> Comp d (Perform o (value v))
   Do y c1 c2         -> Comp d (Do y (rewrite env c1) (rewrite env c2))
   If v c1 c2         -> Comp d (If (value v) (rewrite env c1) (rewrite env c2))
   Case v y1 c1 y2 c2 -> Comp d (Case (value v) y1 (rewrite env c1) y2 (rewrite env c2))
+  CasePair v y1 y2 c -> Comp d (CasePair (value v) y1 y2 (rewrite env c))
   App f v            -> Comp d (App (value f) (value v))
   Handle h c         -> Comp d (Handle h (rewrite env c))
   where
@@ -117,6 +125,9 @@ rewrite env (Comp d s) = case s of
       dir <- projection p
       Node a b <- Map.lookup z env
       return (if dir == L then a else b)
+    component y t k e = case t of
+      Leaf l -> Comp d (Do y (Comp True (Return (Var l))) (k e))
+      _      -> k (Map.insert y t e)
     value = \case
       Lit g     -> Lit (fmap value g)
       Fun y c   -> Fun y (rewrite env c)

@@ -1,0 +1,3 @@
+-- A pair pattern in a binding position rejects a non-pair argument.
+-- @expect-error: Type mismatch: Str vs
+(fun (x, y) -> return x) "s"

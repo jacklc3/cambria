@@ -217,8 +217,12 @@
 
 (define cb-primitive-procs (make-weak-eq-hashtable))
 
+;; Prints as a closure, as fst and snd do in the interpreter.
+(define (cb-function f)
+  (case-lambda [(x) (f x)] [(x k mk) (k (f x) mk)]))
+
 (define (cb-unary f)
-  (let ([p (case-lambda [(x) (f x)] [(x k mk) (k (f x) mk)])])
+  (let ([p (cb-function f)])
     (eq-hashtable-set! cb-primitive-procs p #t)
     p))
 
@@ -503,8 +507,8 @@
    (cons "==" (cb-binary cb-equal?))
    (cons "/=" (cb-binary cb-not-equal?))
    (cons "hash" (cb-unary cb-hash-name))
-   (cons "fst" (cb-unary cb-pair-fst))
-   (cons "snd" (cb-unary cb-pair-snd))
+   (cons "fst" (cb-function cb-pair-fst))
+   (cons "snd" (cb-function cb-pair-snd))
    (cons "insert" (cb-binary cb-insert))
    (cons "remove" (cb-binary cb-map-remove))
    (cons "lookup" (cb-binary cb-lookup))

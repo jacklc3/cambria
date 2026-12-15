@@ -1,0 +1,3 @@
+-- Components bound by a pair pattern are monomorphic.
+-- @expect-error: Type mismatch: Str vs Int
+case (fun x -> return x, 1) of { (f, n) -> return (f n, f "s") }

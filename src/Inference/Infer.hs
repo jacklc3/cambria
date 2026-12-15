@@ -121,6 +121,16 @@ inferComp = \case
     unify (compAnnotation c1') (compAnnotation c2')
     t <- applySubst (compAnnotation c1')
     return $ CCase t v' x1 c1' x2 c2'
+  CCasePair _ v x1 x2 c -> do
+    t1 <- fresh
+    t2 <- fresh
+    v' <- checkValue v (TPair t1 t2)
+    t1' <- applySubst t1
+    t2' <- applySubst t2
+    c' <- extendVariable x1 (Forall mempty mempty t1')
+      $ extendVariable x2 (Forall mempty mempty t2')
+      $ inferComp c
+    return $ CCasePair (compAnnotation c') v' x1 x2 c'
   CEffect _ op ar c -> do
     c' <- inferComp c
     let tc = compAnnotation c'

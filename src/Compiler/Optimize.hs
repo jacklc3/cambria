@@ -39,6 +39,7 @@ size (Comp _ s) = 1 + case s of
   Do _ c1 c2       -> size c1 + size c2
   If v c1 c2       -> valueSize v + size c1 + size c2
   Case v _ c1 _ c2 -> valueSize v + size c1 + size c2
+  CasePair v _ _ c -> valueSize v + size c
   App f v          -> valueSize f + valueSize v
   Handle h c       -> valueSize h + size c
   where
@@ -65,6 +66,11 @@ rename env (Comp d s) = Comp d <$> case s of
     (x1', env1) <- binder x1 env
     (x2', env2) <- binder x2 env
     Case v' x1' <$> rename env1 c1 <*> pure x2' <*> rename env2 c2
+  CasePair v x1 x2 c -> do
+    v' <- renameValue env v
+    (x1', env1) <- binder x1 env
+    (x2', env2) <- binder x2 env1
+    CasePair v' x1' x2' <$> rename env2 c
   App f v       -> App <$> renameValue env f <*> renameValue env v
   Handle h c    -> Handle <$> renameValue env h <*> rename env c
 
@@ -120,6 +126,7 @@ occurrences c0 = Occurrences (Map.fromListWith (+) [ (x, n) | (x, n, _) <- occs 
       Do _ c1 c2         -> comp lam c1 . comp lam c2
       If v c1 c2         -> value lam v . comp lam c1 . comp lam c2
       Case v _ c1 _ c2   -> value lam v . comp lam c1 . comp lam c2
+      CasePair v _ _ c   -> value lam v . comp lam c
       App (Var f) v      -> ((f, 1, lam) :) . value lam v
       App f v            -> value lam f . value lam v
       Handle h c         -> value lam h . comp lam c
@@ -160,6 +167,7 @@ simplifyWith occ = comp
         in  case shape c1' of
               Return v | substitutable x v -> comp (Map.insert x v sub) c2
               Do y a b -> Comp d (Do y a (Comp (d || isDirect b && isDirect c2) (Do x b (comp sub c2))))
+              CasePair v y1 y2 b -> Comp d (CasePair v y1 y2 (Comp (d || isDirect b && isDirect c2) (Do x b (comp sub c2))))
               _ -> case comp sub c2 of
                 Comp _ (Return (Var y)) | y == x -> c1'
                 c2' -> Comp d (Do x c1' c2')
@@ -170,11 +178,13 @@ simplifyWith occ = comp
         Lit (GEither L w) -> Comp d (Do x1 (Comp True (Return w)) (comp sub c1))
         Lit (GEither R w) -> Comp d (Do x2 (Comp True (Return w)) (comp sub c2))
         v'                -> Comp d (Case v' x1 (comp sub c1) x2 (comp sub c2))
+      CasePair v x1 x2 c' -> case value sub v of
+        Lit (GPair a b) -> Comp d (Do x1 (Comp True (Return a)) (Comp d (Do x2 (Comp True (Return b)) (comp sub c'))))
+        v'              -> Comp d (CasePair v' x1 x2 (comp sub c'))
       App f v -> case (value sub f, value sub v) of
         (Fun x c', v')                  -> Comp d (Do x (Comp True (Return v')) c')
-        (Prim p, Lit (GPair a b))
-          | p `elem` ["fst", "_fst"]    -> Comp d (Return a)
-          | p `elem` ["snd", "_snd"]    -> Comp d (Return b)
+        (Prim "fst", Lit (GPair a _))   -> Comp d (Return a)
+        (Prim "snd", Lit (GPair _ b))   -> Comp d (Return b)
         (f', v')                        -> Comp d (App f' v')
       Handle h c' -> Comp d (Handle (value sub h) (comp sub c'))
 
@@ -208,6 +218,7 @@ functions = comp
       Do x c1 c2        -> named x c1 <> comp c1 <> comp c2
       If v c1 c2        -> value v <> comp c1 <> comp c2
       Case v _ c1 _ c2  -> value v <> comp c1 <> comp c2
+      CasePair v _ _ c  -> value v <> comp c
       App f v           -> value f <> value v
       Handle h c        -> value h <> comp c
     named x = \case
@@ -263,6 +274,7 @@ direct c0 = rewrite c0
       Do x c1 c2         -> Do x <$> rewrite c1 <*> rewrite c2
       If v c1 c2         -> If <$> value v <*> rewrite c1 <*> rewrite c2
       Case v x1 c1 x2 c2 -> Case <$> value v <*> pure x1 <*> rewrite c1 <*> pure x2 <*> rewrite c2
+      CasePair v x1 x2 c -> CasePair <$> value v <*> pure x1 <*> pure x2 <*> rewrite c
       App f v            -> App <$> value f <*> value v
       Handle h c         -> Handle <$> value h <*> rewrite c
 
@@ -306,6 +318,7 @@ handlerValues (Comp _ s) = case s of
   Do x c1 c2       -> named x c1 <> handlerValues c1 <> handlerValues c2
   If v c1 c2       -> value v <> handlerValues c1 <> handlerValues c2
   Case v _ c1 _ c2 -> value v <> handlerValues c1 <> handlerValues c2
+  CasePair v _ _ c -> value v <> handlerValues c
   App f v          -> value f <> value v
   Handle h c       -> value h <> handlerValues c
   where
@@ -327,6 +340,7 @@ shapeDirect fs dir = \case
   Do _ c1 c2       -> dir c1 && dir c2
   If _ c1 c2       -> dir c1 && dir c2
   Case _ _ c1 _ c2 -> dir c1 && dir c2
+  CasePair _ _ _ c -> dir c
   App (Prim _) _   -> True
   App (Var f) _    -> f `Set.member` fs
   App (Rec f _ _) _ -> f `Set.member` fs
@@ -387,6 +401,7 @@ resolve = comp (Env mempty mempty mempty mempty mempty)
         Do x c1' <$> comp env' c2
       If v c1 c2 -> If <$> value env v <*> comp env c1 <*> comp env c2
       Case v x1 c1 x2 c2 -> Case <$> value env v <*> pure x1 <*> comp env c1 <*> pure x2 <*> comp env c2
+      CasePair v x1 x2 c -> CasePair <$> value env v <*> pure x1 <*> pure x2 <*> comp env c
       App f v -> do
         v' <- value env v
         case f of
@@ -458,6 +473,7 @@ performed fs (Comp _ s) = case s of
   Do _ c1 c2         -> performed fs c1 <> performed fs c2
   If _ c1 c2         -> performed fs c1 <> performed fs c2
   Case _ _ c1 _ c2   -> performed fs c1 <> performed fs c2
+  CasePair _ _ _ c   -> performed fs c
   App (Var f) _      -> foldMap ops (Map.lookup f fs)
   Handle (Handler h) c -> performed fs c <> performed fs (snd (retClause h))
                           <> foldMap (performed fs . body) (opClauses h) <> foldMap (performed fs . snd) (finClause h)
@@ -473,6 +489,7 @@ resumesInPlace k (Comp _ s) = case s of
   Do _ c1 c2       -> resumesInPlace k c1 && resumesInPlace k c2
   If v c1 c2       -> free v && resumesInPlace k c1 && resumesInPlace k c2
   Case v _ c1 _ c2 -> free v && resumesInPlace k c1 && resumesInPlace k c2
+  CasePair v _ _ c -> free v && resumesInPlace k c
   App f v          -> (called f || free f) && free v
   Handle h c       -> free h && not (k `Set.member` freeIn c)
   where
@@ -489,6 +506,7 @@ freeComp (Comp _ s) = case s of
   Do _ c1 c2       -> freeComp c1 <> freeComp c2
   If v c1 c2       -> freeValue v <> freeComp c1 <> freeComp c2
   Case v _ c1 _ c2 -> freeValue v <> freeComp c1 <> freeComp c2
+  CasePair v _ _ c -> freeValue v <> freeComp c
   App f v          -> freeValue f <> freeValue v
   Handle h c       -> freeValue h <> freeComp c
 

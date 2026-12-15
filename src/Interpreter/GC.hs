@@ -56,6 +56,7 @@ markComp marked bound env = \case
   CDo _ x c1 c2         -> mc bound c1 <> mc (Set.insert x bound) c2
   CIf _ a c1 c2         -> mv bound a <> mc bound c1 <> mc bound c2
   CCase _ a x1 c1 x2 c2 -> mv bound a <> mc (Set.insert x1 bound) c1 <> mc (Set.insert x2 bound) c2
+  CCasePair _ a x1 x2 c -> mv bound a <> mc (Set.insert x1 (Set.insert x2 bound)) c
   CApp _ a b            -> mv bound a <> mv bound b
   CHandle _ a _ c       -> mv bound a <> mc bound c
   CEffect _ _ _ c       -> mc bound c

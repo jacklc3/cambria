@@ -40,6 +40,7 @@ comp env c@(Comp d s)
         | otherwise   -> let1 [(k, lambda [var x, mk] (comp env c2))] (comp env c1)
       If v c1 c2    -> List [Atom "if", value env v, comp env c1, comp env c2]
       Case v x1 c1 x2 c2 -> caseOf env v x1 (comp env c1) x2 (comp env c2)
+      CasePair v x1 x2 c' -> pairOf env v x1 x2 (comp env c')
       App f v       -> call' env f v [k, mk]
       -- The handled computation starts a new segment; cb-return runs the return clause when it ends.
       Handle h c'   -> let1 [(mk, call "cb-install" [value env h, k, mk]), (k, Atom "cb-return")] (comp env c')
@@ -72,6 +73,7 @@ direct env c@(Comp d s)
       Do x c1 c2    -> let1 [(var x, direct env c1)] (direct env c2)
       If v c1 c2    -> List [Atom "if", value env v, direct env c1, direct env c2]
       Case v x1 c1 x2 c2 -> caseOf env v x1 (direct env c1) x2 (direct env c2)
+      CasePair v x1 x2 c' -> pairOf env v x1 x2 (direct env c')
       App f v       -> apply env f v
       Handle h c'   ->
         let1 [(mk, call "cb-install" [value env h, Atom "cb-id", Atom "cb-pure-mk"]), (k, Atom "cb-return")]
@@ -183,6 +185,12 @@ caseOf env v x1 e1 x2 e2 =
         , let1 [(var x1, call "cb-inl-value" [s])] e1
         , let1 [(var x2, call "cb-inr-value" [s])] e2 ]
 
+pairOf :: Env -> Value -> String -> String -> SExpr -> SExpr
+pairOf env v x1 x2 e =
+  let s = Atom "s"
+  in  let1 [(s, value env v)] $
+        let1 [(var x1, call "cb-pair-fst" [s])] (let1 [(var x2, call "cb-pair-snd" [s])] e)
+
 function :: Env -> SExpr -> String -> Comp -> SExpr
 function env self x c = List [Atom "letrec", List [List [self, entries env self [var x] c]], self]
 
@@ -262,6 +270,7 @@ stateTails env c@(Comp _ s) = case s of
   Do x c1 c2         -> let1 [(var x, direct env c1)] (stateTails env c2)
   If v c1 c2         -> List [Atom "if", value env v, stateTails env c1, stateTails env c2]
   Case v x1 c1 x2 c2 -> caseOf env v x1 (stateTails env c1) x2 (stateTails env c2)
+  CasePair v x1 x2 c' -> pairOf env v x1 x2 (stateTails env c')
   _ -> let p = Atom "p" in let1 [(p, direct env c)] (call "values" [call "cb-pair-fst" [p], call "cb-pair-snd" [p]])
 
 -- Tail-resumptive clauses run at the operation: as an expression when their body is direct.
@@ -301,6 +310,8 @@ selective env o r resume = go
           If v c1 c2 | absent (freeValue v) -> (\e1 e2 -> List [Atom "if", value env v, e1, e2]) <$> go c1 <*> go c2
           Case v x1 c1 x2 c2 | absent (freeValue v), Just x1 /= r, Just x2 /= r ->
             (\e1 e2 -> caseOf env v x1 e1 x2 e2) <$> go c1 <*> go c2
+          CasePair v x1 x2 c' | absent (freeValue v), Just x1 /= r, Just x2 /= r ->
+            pairOf env v x1 x2 <$> go c'
           _ -> Nothing
 
 ground :: Env -> Ground Value -> SExpr

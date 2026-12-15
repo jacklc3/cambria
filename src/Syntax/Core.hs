@@ -34,6 +34,7 @@ data Computation' p
   | CDo (CAnn p) Ident (Computation' p) (Computation' p)
   | CIf (CAnn p) (Value' p) (Computation' p) (Computation' p)
   | CCase (CAnn p) (Value' p) Ident (Computation' p) Ident (Computation' p)
+  | CCasePair (CAnn p) (Value' p) Ident Ident (Computation' p)
   | CApp (CAnn p) (Value' p) (Value' p)
   | CHandle (CAnn p) (Value' p) [(Ident, ValueType)] (Computation' p)
   | CEffect (CAnn p) Op Arity (Computation' p)
@@ -68,6 +69,7 @@ compAnnotation = \case
   CDo a _ _ _       -> a
   CIf a _ _ _       -> a
   CCase a _ _ _ _ _ -> a
+  CCasePair a _ _ _ _ -> a
   CApp a _ _        -> a
   CHandle a _ _ _   -> a
   CEffect a _ _ _   -> a
@@ -83,6 +85,7 @@ reannotate fv fc = comp
       CDo a x c1 c2         -> CDo (fc a) x (comp c1) (comp c2)
       CIf a v c1 c2         -> CIf (fc a) (val v) (comp c1) (comp c2)
       CCase a v x1 c1 x2 c2 -> CCase (fc a) (val v) x1 (comp c1) x2 (comp c2)
+      CCasePair a v x1 x2 c -> CCasePair (fc a) (val v) x1 x2 (comp c)
       CApp a f v            -> CApp (fc a) (val f) (val v)
       CHandle a h sig c     -> CHandle (fc a) (val h) sig (comp c)
       CEffect a op ar c     -> CEffect (fc a) op ar (comp c)
@@ -116,8 +119,10 @@ instance Show (Computation' p) where
   show (CDo _ x c1 c2)  = "do " ++ x ++ " <- " ++ show c1 ++ " in " ++ show c2
   show (CIf _ v c1 c2)  = "if " ++ show v ++ " then " ++ show c1 ++ " else " ++ show c2
   show (CCase _ v x1 c1 x2 c2) =
-    "case " ++ show v ++ " of { inl " ++ show x1 ++ " -> " ++ show c1 ++ ", inr "
-    ++ show x2 ++ " -> " ++ show c2 ++ " }"
+    "case " ++ show v ++ " of { inl " ++ x1 ++ " -> " ++ show c1 ++ ", inr "
+    ++ x2 ++ " -> " ++ show c2 ++ " }"
+  show (CCasePair _ v x1 x2 c) =
+    "case " ++ show v ++ " of { (" ++ x1 ++ ", " ++ x2 ++ ") -> " ++ show c ++ " }"
   show (CApp _ v1 v2)   = show v1 ++ " " ++ show v2
   show (CHandle _ h sig c) = "with " ++ showParams sig ++ show h ++ " handle " ++ show c
     where

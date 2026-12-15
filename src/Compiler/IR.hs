@@ -32,6 +32,7 @@ data Shape
   | Do Ident Comp Comp
   | If Value Comp Comp
   | Case Value Ident Comp Ident Comp
+  | CasePair Value Ident Ident Comp
   | App Value Value
   | Handle Value Comp
 
@@ -158,6 +159,12 @@ comp sc c = case c of
             c1' = comp (bind x1 tl inner) c1
             c2' = comp (bind x2 tr inner) c2
         in  (Case (value sc v) x1 c1' x2 c2', isDirect c1' && isDirect c2')
+      CCasePair _ v x1 x2 c' ->
+        let (t1, t2) = case typeOf v of
+              TPair a b -> (a, b)
+              t         -> (t, t)
+            c'' = comp (bind x2 t2 (bind x1 t1 inner)) c'
+        in  (CasePair (value sc v) x1 x2 c'', isDirect c'')
       CApp _ f v -> (App (value sc f) (value sc v), primitive f)
       CHandle _ h _ c' -> (Handle (value sc h) (comp (enter sc) c'), False)
       _ -> error "comp: effect and annotation nodes are removed above"
@@ -227,6 +234,7 @@ escapes r = \case
   CDo _ x c1 c2         -> escapes r c1 || (x /= r && escapes r c2)
   CIf _ v c1 c2         -> mentions v || escapes r c1 || escapes r c2
   CCase _ v x1 c1 x2 c2 -> mentions v || (x1 /= r && escapes r c1) || (x2 /= r && escapes r c2)
+  CCasePair _ v x1 x2 c -> mentions v || (x1 /= r && x2 /= r && escapes r c)
   CApp _ f v            -> called f || mentions v
   CHandle _ h _ c       -> mentions h || escapes r c
   CEffect _ _ _ c       -> escapes r c
@@ -244,6 +252,7 @@ resumes r = \case
   CDo _ x c1 c2         -> resumes r c1 + (if x == r then 0 else resumes r c2)
   CIf _ _ c1 c2         -> max (resumes r c1) (resumes r c2)
   CCase _ _ x1 c1 x2 c2 -> max (if x1 == r then 0 else resumes r c1) (if x2 == r then 0 else resumes r c2)
+  CCasePair _ _ x1 x2 c -> if x1 == r || x2 == r then 0 else resumes r c
   CHandle _ _ _ c       -> resumes r c
   CEffect _ _ _ c       -> resumes r c
   CAnnot _ c _          -> resumes r c
@@ -256,6 +265,7 @@ tailCalls r = \case
   CDo _ x c1 c2         -> not (compMentions r c1) && x /= r && tailCalls r c2
   CIf _ v c1 c2         -> not (valueMentions r v) && tailCalls r c1 && tailCalls r c2
   CCase _ v x1 c1 x2 c2 -> not (valueMentions r v) && x1 /= r && x2 /= r && tailCalls r c1 && tailCalls r c2
+  CCasePair _ v x1 x2 c -> not (valueMentions r v) && x1 /= r && x2 /= r && tailCalls r c
   CEffect _ _ _ c       -> tailCalls r c
   CAnnot _ c _          -> tailCalls r c
   _                      -> False
@@ -266,6 +276,7 @@ tailReturns r = \case
   CDo a x c1 c2         -> CDo a x c1 (tailReturns r c2)
   CIf a v c1 c2         -> CIf a v (tailReturns r c1) (tailReturns r c2)
   CCase a v x1 c1 x2 c2 -> CCase a v x1 (tailReturns r c1) x2 (tailReturns r c2)
+  CCasePair a v x1 x2 c -> CCasePair a v x1 x2 (tailReturns r c)
   CEffect a o ar c      -> CEffect a o ar (tailReturns r c)
   CAnnot a c t          -> CAnnot a (tailReturns r c) t
   c                      -> c
@@ -289,6 +300,7 @@ compMentions r = \case
   CDo _ x c1 c2         -> compMentions r c1 || (x /= r && compMentions r c2)
   CIf _ v c1 c2         -> valueMentions r v || compMentions r c1 || compMentions r c2
   CCase _ v x1 c1 x2 c2 -> valueMentions r v || (x1 /= r && compMentions r c1) || (x2 /= r && compMentions r c2)
+  CCasePair _ v x1 x2 c -> valueMentions r v || (x1 /= r && x2 /= r && compMentions r c)
   CApp _ f v            -> valueMentions r f || valueMentions r v
   CHandle _ h _ c       -> valueMentions r h || compMentions r c
   CEffect _ _ _ c       -> compMentions r c
@@ -301,6 +313,7 @@ operations (Comp _ s) = case s of
   Do _ c1 c2         -> operations c1 <> operations c2
   If v c1 c2         -> valueOps v <> operations c1 <> operations c2
   Case v _ c1 _ c2   -> valueOps v <> operations c1 <> operations c2
+  CasePair v _ _ c   -> valueOps v <> operations c
   App f v            -> valueOps f <> valueOps v
   Handle h c         -> valueOps h <> operations c
   where

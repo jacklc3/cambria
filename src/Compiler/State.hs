@@ -45,6 +45,7 @@ comp (Comp d s) = Comp d <$> case s of
   Do x c1 c2         -> site x <$> comp c1 <*> comp c2
   If v c1 c2         -> If <$> value v <*> comp c1 <*> comp c2
   Case v x1 c1 x2 c2 -> Case <$> value v <*> pure x1 <*> comp c1 <*> pure x2 <*> comp c2
+  CasePair v x1 x2 c -> CasePair <$> value v <*> pure x1 <*> pure x2 <*> comp c
   App f v            -> App <$> value f <*> value v
   Handle h c         -> Handle <$> value h <*> comp c
 
@@ -129,6 +130,7 @@ carrier :: Maybe Ident -> Ident -> Comp -> Maybe Comp
 carrier k s (Comp _ sh) = case sh of
   Do x _ _ | bound x -> Nothing
   Case _ x1 _ x2 _ | bound x1 || bound x2 -> Nothing
+  CasePair _ x1 x2 _ | bound x1 || bound x2 -> Nothing
   Return (Fun si _) | bound si -> Nothing
   Do x c1 c2 | absent (freeComp c1) -> do
     c2' <- carrier k s c2
@@ -141,6 +143,9 @@ carrier k s (Comp _ sh) = case sh of
     c1' <- carrier k s c1
     c2' <- carrier k s c2
     return (Comp (isDirect c1' && isDirect c2') (Case v x1 c1' x2 c2'))
+  CasePair v x1 x2 c | absent (freeValue v) -> do
+    c' <- carrier k s c
+    return (Comp (isDirect c') (CasePair v x1 x2 c'))
   Return (Fun si b) -> do
     b' <- maybe (Just b) (`resumes` b) k
     return (Comp (isDirect b') (Do si (Comp True (Return (Var s))) b'))
@@ -167,7 +172,7 @@ resumes k = go
           Just (p, c3)
             | f `Set.member` freeComp c3 -> Nothing
             | otherwise -> Comp False . Do p (resume k v w) <$> go c3
-        return (foldr (\(y, c) acc -> Comp False (Do y c acc)) core pre)
+        return (foldr ($) core pre)
       Return v           -> Comp d . Return <$> val v
       Perform o v        -> Comp d . Perform o <$> val v
       Do x c1 c2
@@ -177,6 +182,8 @@ resumes k = go
       Case v x1 c1 x2 c2 ->
         (\v' c1' c2' -> Comp d (Case v' x1 c1' x2 c2'))
           <$> val v <*> under x1 c1 <*> under x2 c2
+      CasePair v x1 x2 c ->
+        (\v' c' -> Comp d (CasePair v' x1 x2 c')) <$> val v <*> (if k `elem` [x1, x2] then Just c else go c)
       App f v            -> (\f' v' -> Comp d (App f' v')) <$> val f <*> val v
       Handle h c         -> (\h' c' -> Comp d (Handle h' c')) <$> val h <*> go c
     applied f (Comp _ s) = case s of
@@ -184,7 +191,10 @@ resumes k = go
       Do p (Comp _ (App (Var f') w)) rest | f' == f -> Just ([], w, Just (p, rest))
       Do y c c2
         | total c, y /= f, y /= k, not (any (`Set.member` freeComp c) [f, k]) ->
-            (\(pre, w, rest) -> ((y, c) : pre, w, rest)) <$> applied f c2
+            (\(pre, w, rest) -> (Comp False . Do y c : pre, w, rest)) <$> applied f c2
+      CasePair u y1 y2 c2
+        | all (`notElem` [f, k]) [y1, y2], not (any (`Set.member` freeValue u) [f, k]) ->
+            (\(pre, w, rest) -> (Comp False . CasePair u y1 y2 : pre, w, rest)) <$> applied f c2
       _ -> Nothing
     under x c = if x == k then Just c else go c
     val = \case
@@ -210,6 +220,7 @@ total (Comp d s) = d && case s of
   Do _ c1 c2         -> total c1 && total c2
   If _ c1 c2         -> total c1 && total c2
   Case _ _ c1 _ c2   -> total c1 && total c2
+  CasePair _ _ _ c   -> total c
   App (Prim p) _     -> Map.findWithDefault p p aliases `elem` totalPrimitives
   _                  -> False
 
@@ -226,6 +237,7 @@ tailCalls k (Comp _ s) = case s of
   If v c1 c2             -> not (k `Set.member` freeValue v) && tailCalls k c1 && tailCalls k c2
   Case v x1 c1 x2 c2     ->
     not (k `Set.member` freeValue v) && x1 /= k && x2 /= k && tailCalls k c1 && tailCalls k c2
+  CasePair v x1 x2 c     -> not (k `Set.member` freeValue v) && x1 /= k && x2 /= k && tailCalls k c
   _                      -> False
 
 tailReturns :: Ident -> Comp -> Comp
@@ -234,6 +246,7 @@ tailReturns k (Comp d s) = case s of
   Do x c1 c2             -> let c2' = tailReturns k c2 in Comp (isDirect c1 && isDirect c2') (Do x c1 c2')
   If v c1 c2             -> branches (If v) c1 c2
   Case v x1 c1 x2 c2     -> branches (\c1' c2' -> Case v x1 c1' x2 c2') c1 c2
+  CasePair v x1 x2 c     -> let c' = tailReturns k c in Comp (isDirect c') (CasePair v x1 x2 c')
   _                      -> Comp d s
   where
     branches f c1 c2 =
@@ -248,6 +261,7 @@ freeComp (Comp _ s) = case s of
   Do x c1 c2         -> freeComp c1 <> Set.delete x (freeComp c2)
   If v c1 c2         -> freeValue v <> freeComp c1 <> freeComp c2
   Case v x1 c1 x2 c2 -> freeValue v <> Set.delete x1 (freeComp c1) <> Set.delete x2 (freeComp c2)
+  CasePair v x1 x2 c -> freeValue v <> Set.delete x1 (Set.delete x2 (freeComp c))
   App f v            -> freeValue f <> freeValue v
   Handle h c         -> freeValue h <> freeComp c
 
